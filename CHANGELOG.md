@@ -7,6 +7,16 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `create-bundle --from-build <build dir>` makes a bundle from an ESP-IDF build's
+  `flasher_args.json`. `--kind reflash` (the default) does what the build's merged
+  image does, as partition operations: the table, the bootloader, the app as
+  `@factory.bin`, every other image by the partition it starts, and an erase of
+  each data partition the merged image would blank. `--kind factory` is the app
+  alone. The manifest is named after the project, version and kind, describes
+  what flashing it does, and carries the build's chip.
+- `create-bundle --name` and `--description` set any bundle's name and
+  description in its manifest, adding one if there is none and replacing what
+  `--manifest` gives.
 - `--flash-size` gives the device's flash size when it can't be found, for the
   partition table checks and `dump-image`.
 
