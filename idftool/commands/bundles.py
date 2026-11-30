@@ -15,8 +15,9 @@ from esp_idf_defs.partitions import BOOTLOADER_TYPE, PartitionDefinition, Partit
 
 from idftool.apps import check_partition_image, parse_bootloader, print_app_info, \
     print_bootloader, print_partition_table_and_apps, validate_app_binary
-from idftool.bundle import MANIFEST, ROLE_PREFIX, ROLES, Bundle, BundleCheck, BundleError, \
-    Manifest, check_bundle, factory_target, is_ota_app, normalise_chip, nvs_target, read_bundle
+from idftool.bundle import BUILD_KINDS, MANIFEST, ROLE_PREFIX, ROLES, Bundle, BundleCheck, \
+    BundleError, Manifest, bundle_from_build, check_bundle, factory_target, is_ota_app, \
+    normalise_chip, nvs_target, read_bundle
 from idftool.cli import cli, pass_state
 from idftool.display import say
 from idftool.flash import flash_options, option_group, write_flash, write_flash_options
@@ -31,7 +32,11 @@ if TYPE_CHECKING:
 option_group('write-bundle', '--hmac-key')
 
 def create_bundle(state: State, output_file: str, flash_partition_table: bool, files: Iterable[str],
-                  manifest_file: Optional[str] = None) -> None:
+                  manifest_file: Optional[str] = None, name: Optional[str] = None,
+                  description: Optional[str] = None) -> None:
+    """Pack PARTITION FILENAME pairs into `output_file`. `name` and `description` go in its
+    manifest: added if there is none, replacing what `manifest_file` gives if there is."""
+    details = {k: v for k, v in (('name', name), ('description', description)) if v is not None}
     loaded = state.setup(needs_device=False)
     files = list(files)
     if len(files) % 2 != 0:
@@ -70,27 +75,71 @@ def create_bundle(state: State, output_file: str, flash_partition_table: bool, f
             with open(manifest_file, 'rb') as f:
                 data = f.read()
             manifest = Manifest.from_json(json.loads(data))
+            if details:
+                data = json.dumps({**json.loads(data), **details}, indent=2).encode()
             zf.writestr(MANIFEST, data)
             print(f"Adding {manifest_file} to bundle as {MANIFEST}")
             base = os.path.dirname(manifest_file)
-            for name in dict.fromkeys(name for op in manifest.ops for name in op.files):
-                if '/' not in name:
-                    raise ValueError(f"'{name}' (named by {MANIFEST}) must be in a subdirectory, "
-                                     f"e.g. files/{name}")
-                zf.write(os.path.join(base, name), arcname=name)
-                print(f"Adding file {name}")
+            for file in dict.fromkeys(file for op in manifest.ops for file in op.files):
+                if '/' not in file:
+                    raise ValueError(f"'{file}' (named by {MANIFEST}) must be in a subdirectory, "
+                                     f"e.g. files/{file}")
+                zf.write(os.path.join(base, file), arcname=file)
+                print(f"Adding file {file}")
+        elif details:
+            zf.writestr(MANIFEST, json.dumps(details, indent=2))
+            print(f"Adding {MANIFEST} with the bundle's {' and '.join(details)}")
 
 
-@cli.command('create-bundle', help='Pack partition images into a ZIP bundle')
+def create_bundle_from_build(build_dir: str, output_file: str, kind: str,
+                             name: Optional[str] = None, description: Optional[str] = None) -> None:
+    """Write the `kind` bundle of the ESP-IDF build in `build_dir` (see
+    :func:`idftool.bundle.bundle_from_build`) to `output_file`."""
+    built = bundle_from_build(build_dir, kind, name, description)
+    for note in built.notes:
+        say(f"Warning: {note}")
+    built.write(output_file)
+    for entry, data in built.entries:
+        print(f"Adding {entry} (size={len(data):#x})")
+    print(f"{kind.capitalize()} bundle written to {output_file}: {built.description}")
+
+
+@cli.command('create-bundle', help='Pack partition images, or an ESP-IDF build, into a ZIP bundle')
 @click.option('-o', '--output', 'output_file', required=True, help='Output ZIP filename')
 @click.option('--flash-partition-table', is_flag=True, help='Include the partition table in the bundle')
 @click.option('--manifest', 'manifest_file', type=INPUT_FILE, default=None,
               help='Add this manifest.json, and the files its ops name (relative to it)')
-@click.argument('files', nargs=-1, required=True, callback=fetch_pairs, metavar='PARTITION FILENAME ...')
+@click.option('--from-build', 'build_dir', type=click.Path(exists=True, file_okay=False),
+              default=None,
+              help='Make the bundle from this ESP-IDF build directory, instead of PARTITION FILENAME pairs')
+@click.option('--kind', type=click.Choice(BUILD_KINDS), default=None,
+              help='With --from-build: reflash (what the merged image does: table, bootloader, '
+                   'app and every image, erasing the data it covers) or factory (the app alone) '
+                   '[default: reflash]')
+@click.option('--name', default=None,
+              help="The bundle's name, in its manifest (replacing --manifest's) "
+                   "[default with --from-build: the project's name and version, and the kind]")
+@click.option('--description', default=None,
+              help="The bundle's description, in its manifest (replacing --manifest's) "
+                   "[default with --from-build: what flashing it does]")
+@click.argument('files', nargs=-1, required=False, callback=fetch_pairs,
+                metavar='[PARTITION FILENAME ...]')
 @pass_state
 def cmd_create_bundle(state: State, output_file: str, flash_partition_table: bool,
-                      manifest_file: Optional[str], files: tuple[str, ...]) -> None:
-    return create_bundle(state, output_file, flash_partition_table, files, manifest_file)
+                      manifest_file: Optional[str], build_dir: Optional[str], kind: Optional[str],
+                      name: Optional[str], description: Optional[str],
+                      files: tuple[str, ...]) -> None:
+    if build_dir is not None:
+        if files or flash_partition_table or manifest_file:
+            raise click.UsageError("--from-build takes no PARTITION FILENAME pairs, "
+                                   "--flash-partition-table or --manifest")
+        return create_bundle_from_build(build_dir, output_file, kind or 'reflash', name, description)
+    if kind is not None:
+        raise click.UsageError("--kind needs --from-build")
+    if not files:
+        raise click.UsageError("Give PARTITION FILENAME pairs, or --from-build")
+    return create_bundle(state, output_file, flash_partition_table, files, manifest_file, name,
+                         description)
 
 
 def dump_bundle(state: State, output_file: Optional[str]) -> None:

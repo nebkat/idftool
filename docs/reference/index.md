@@ -26,7 +26,7 @@ options. The options shared by every command are under
 | [`write-image`](images.md#write-image) | Write a full flash image to the device |
 | [`print-image`](images.md#print-image) | Print partition table and app info from a flash image |
 | **[Bundles](bundles.md)** | |
-| [`create-bundle`](bundles.md#create-bundle) | Pack partition images into a ZIP bundle |
+| [`create-bundle`](bundles.md#create-bundle) | Pack partition images, or an ESP-IDF build, into a ZIP bundle |
 | [`dump-bundle`](bundles.md#dump-bundle) | Pack every partition from the device into a ZIP |
 | [`write-bundle`](bundles.md#write-bundle) | Flash a bundle ZIP |
 | [`print-bundle`](bundles.md#print-bundle) | Print what a bundle ZIP holds and what flashing it does |

@@ -291,6 +291,133 @@ def read_bundle(path: str, partition_table_offset: int, primary_bootloader_offse
     return bundle
 
 
+# --- building a bundle from an ESP-IDF build ----------------------------------------------
+
+BUILD_KINDS = ('reflash', 'factory')
+
+#: flasher_args.json roles a reflash bundle carries by role, not by partition name.
+_BUILD_ROLES = ('bootloader', 'partition-table', 'app', 'otadata')
+
+
+@dataclass
+class BuiltBundle:
+    """A bundle made from a build: its entries in order, and what is worth saying about it."""
+    entries: list[tuple[str, bytes]]
+    description: str
+    #: Things the build could not express in the bundle, for a warning.
+    notes: list[str] = field(default_factory=list)
+
+    def write(self, path: str) -> None:
+        with ZipFile(path, 'w') as zf:
+            for name, data in self.entries:
+                zf.writestr(name, data)
+
+
+def bundle_from_build(build_dir: str, kind: str, name: Optional[str] = None,
+                      description: Optional[str] = None) -> BuiltBundle:
+    """The ``reflash`` or ``factory`` bundle of the ESP-IDF build in `build_dir`, from its
+    ``flasher_args.json``.
+
+    ``factory`` is the app alone, as ``@factory.bin``: everything else on the device stays.
+
+    ``reflash`` is what the build's merged image (``idf.py merge-bin``, a ``reflash.img``) does,
+    as partition operations: the table, the bootloader, the app as ``@factory.bin``, every other
+    image ``flash_files`` places, by the partition it starts, and an erase of each data partition
+    the merged image would cover and so blank — it is one blob from 0x0 to the end of its last
+    image. Partitions past that end are left alone, as the merged image leaves them. App slots
+    are not erased: ``@factory`` clears otadata, and the bootloader then ignores them.
+
+    The manifest is named `name`, by default the project's name and version with the kind; is
+    described by `description`, by default what the bundle does; and carries the build's chip."""
+    if kind not in BUILD_KINDS:
+        raise BundleError(f"Unknown kind '{kind}' (expected {' or '.join(BUILD_KINDS)})")
+
+    def read(file: str) -> bytes:
+        with open(os.path.join(build_dir, file), 'rb') as f:
+            return f.read()
+
+    def load_json(file: str) -> Any:
+        try:
+            return json.loads(read(file))
+        except FileNotFoundError:
+            return None
+        except ValueError as e:
+            raise BundleError(f"{file} in '{build_dir}' is not valid JSON: {e}") from e
+
+    args = load_json('flasher_args.json')
+    if not isinstance(args, dict):
+        raise BundleError(f"'{build_dir}' has no flasher_args.json; give an ESP-IDF build "
+                          f"directory after a full build")
+    project = load_json('project_description.json') or {}
+
+    def role(key: str) -> Optional[str]:
+        entry = args.get(key)
+        return entry.get('file') if isinstance(entry, dict) else None
+
+    chip = (args.get('extra_esptool_args') or {}).get('chip') or project.get('target')
+    if name is None:
+        project_name = ' '.join(str(v) for v in (project.get('project_name'),
+                                                 project.get('project_version')) if v)
+        name = f"{project_name or os.path.basename(os.path.normpath(build_dir))} ({kind})"
+
+    def built(entries: list[tuple[str, bytes]], summary: str,
+              ops: Optional[list[dict[str, str]]] = None, notes: Optional[list[str]] = None
+              ) -> BuiltBundle:
+        data: dict[str, Any] = {'name': name, 'description': description or summary}
+        if chip:
+            data['chip'] = normalise_chip(chip)
+        if ops:
+            data['ops'] = ops
+        return BuiltBundle([*entries, (MANIFEST, json.dumps(data, indent=2).encode())],
+                           data['description'], notes or [])
+
+    app_file = role('app')
+    if not app_file:
+        raise BundleError("flasher_args.json names no app image")
+    app = read(app_file)
+
+    if kind == 'factory':
+        return built([(f"{ROLE_PREFIX}factory.bin", app)], "App only, to the factory partition")
+
+    bootloader_file, table_file = role('bootloader'), role('partition-table')
+    if not bootloader_file or not table_file:
+        raise BundleError("flasher_args.json names no bootloader or partition table, so only a "
+                          "factory bundle can be made from this build")
+    table_bytes = read(table_file)
+    table = require_partitions(PartitionTable.from_binary(table_bytes), table_file)
+
+    # Everything flash_files places, as (offset, file).
+    flash_files = [(int(offset, 16), file) for offset, file in (args.get('flash_files') or {}).items()]
+    role_files = {f for f in (role(key) for key in _BUILD_ROLES) if f}
+    image_end = max(offset + os.path.getsize(os.path.join(build_dir, file))
+                    for offset, file in flash_files)
+
+    entries = [('partition_table.bin', table_bytes), ('bootloader.bin', read(bootloader_file)),
+               (f"{ROLE_PREFIX}factory.bin", app)]
+    notes: list[str] = []
+    written: list[str] = []
+    for offset, file in flash_files:
+        if file in role_files:
+            continue
+        partition = next((p for p in table if p.offset == offset), None)
+        if partition is None:
+            notes.append(f"{file} at {offset:#x} starts no partition, so the reflash bundle "
+                         f"cannot place it")
+            continue
+        entries.append((f"{partition.name}.bin", read(file)))
+        written.append(partition.name)
+
+    erase = [p.name for p in table
+             if p.type == DATA_TYPE and not _is_otadata(p) and p.name not in written
+             and p.offset < image_end]
+
+    summary = ', '.join(['Partition table', 'bootloader', 'app', *written])
+    if erase:
+        summary += f"; erases {', '.join(erase)}"
+    summary += " — the same result as the merged image"
+    return built(entries, summary, [{'op': 'erase', 'partition': p} for p in erase], notes)
+
+
 # --- checking a bundle against a device ---------------------------------------------------
 
 def _same(a: PartitionDefinition, b: PartitionDefinition) -> bool:
