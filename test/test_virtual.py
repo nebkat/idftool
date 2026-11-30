@@ -1157,3 +1157,133 @@ def test_monitor_aliases(monkeypatch, name):
 
 def test_idf_py_passes_help_through(idf_py):
     assert idf_py("idf.py", "--help") == ["idf.py", "--help"]
+
+
+# --- create-bundle --from-build ---------------------------------------------------------------
+
+def build_dir(tmp_path, extra=None):
+    """An ESP-IDF build directory over the fixtures, as `idf.py build` lays one out: the v1 app
+    in factory, plus `extra` flash_files (offset → name → bytes)."""
+    import json
+    build = tmp_path / "build"
+    (build / "bootloader").mkdir(parents=True)
+    (build / "partition_table").mkdir()
+    (build / "bootloader" / "bootloader.bin").write_bytes((CHIP / "bootloader.bin").read_bytes())
+    (build / "partition_table" / "partition-table.bin").write_bytes(
+        (CHIP / "partition-table.bin").read_bytes())
+    (build / "idftool_test.bin").write_bytes((CHIP / "app-v1.bin").read_bytes())
+    roles = {"bootloader": (0x0, "bootloader/bootloader.bin"),
+             "partition-table": (0x8000, "partition_table/partition-table.bin"),
+             "app": (FACTORY[0], "idftool_test.bin")}
+    flash_files = {f"{offset:#x}": file for offset, file in roles.values()}
+    for offset, (name, data) in (extra or {}).items():
+        (build / name).write_bytes(data)
+        flash_files[f"{offset:#x}"] = name
+    (build / "flasher_args.json").write_text(json.dumps({
+        "flash_files": flash_files,
+        **{role: {"offset": f"{offset:#x}", "file": file} for role, (offset, file) in roles.items()},
+        "extra_esptool_args": {"chip": "esp32s3"},
+    }))
+    (build / "project_description.json").write_text(json.dumps({
+        "project_name": "idftool_test", "project_version": "1.0.0", "target": "esp32s3"}))
+    return build
+
+
+def manifest_of(path):
+    import json
+    with zipfile.ZipFile(path) as zf:
+        return json.loads(zf.read("manifest.json"))
+
+
+def test_a_reflash_bundle_from_a_build_does_what_its_merged_image_does(run, tmp_path, esp):
+    image = (CHIP / "flash-image.bin").read_bytes()  # the build's merged image
+    for offset, size in (NVS, OTADATA, (0x11000, 0x1000), FACTORY, OTA_0, STORAGE):
+        esp.flash[offset:offset + size] = b"\x5a" * size  # a device that has been in use
+
+    run("create-bundle", "-o", "r.zip", "--from-build", build_dir(tmp_path))
+    with zipfile.ZipFile(tmp_path / "r.zip") as zf:
+        assert zf.namelist() == ["partition_table.bin", "bootloader.bin", "@factory.bin",
+                                 "manifest.json"]
+    assert manifest_of(tmp_path / "r.zip") == {
+        "name": "idftool_test 1.0.0 (reflash)",
+        "description": "Partition table, bootloader, app; erases nvs, phy_init — "
+                       "the same result as the merged image",
+        "chip": "esp32s3",
+        "ops": [{"op": "erase", "partition": "nvs"}, {"op": "erase", "partition": "phy_init"}],
+    }
+
+    run("write-bundle", "r.zip")
+    assert esp.region(0, len(image)) == image
+    # Past the merged image's end, it leaves the device alone, as the image would.
+    assert esp.region(*STORAGE) == b"\x5a" * STORAGE[1]
+    assert esp.region(*OTA_0) == b"\x5a" * OTA_0[1]
+
+
+def test_a_reflash_bundle_writes_the_builds_other_images_by_partition(run, tmp_path):
+    spiffs = b"\x01" * 0x800
+    build = build_dir(tmp_path, {STORAGE[0]: ("storage.bin", spiffs), 0xc0000: ("stray.bin", b"x")})
+    out = run("create-bundle", "-o", "r.zip", "--from-build", build)
+    assert "stray.bin at 0xc0000 starts no partition" in out
+    with zipfile.ZipFile(tmp_path / "r.zip") as zf:
+        assert zf.read("storage.bin") == spiffs
+        assert "stray.bin" not in zf.namelist()
+    manifest = manifest_of(tmp_path / "r.zip")
+    # storage is written, not erased; app slots are never erased.
+    assert manifest["ops"] == [{"op": "erase", "partition": "nvs"},
+                               {"op": "erase", "partition": "phy_init"}]
+    assert manifest["description"].startswith("Partition table, bootloader, app, storage;")
+
+
+def test_a_factory_bundle_from_a_build_is_the_app_alone(run, tmp_path):
+    run("create-bundle", "-o", "f.zip", "--from-build", build_dir(tmp_path), "--kind", "factory",
+        "--name", "Combine 3 fix", "--description", "Header angle fix for combine 3")
+    with zipfile.ZipFile(tmp_path / "f.zip") as zf:
+        assert zf.namelist() == ["@factory.bin", "manifest.json"]
+        assert zf.read("@factory.bin") == (CHIP / "app-v1.bin").read_bytes()
+    assert manifest_of(tmp_path / "f.zip") == {
+        "name": "Combine 3 fix", "description": "Header angle fix for combine 3",
+        "chip": "esp32s3"}
+
+
+@pytest.mark.parametrize("args, message", [
+    (["--from-build", "{build}", "factory", "x.bin"], "--from-build takes no"),
+    (["--kind", "factory", "@factory", str(CHIP / "app-v1.bin")], "--kind needs --from-build"),
+    ([], "Give PARTITION FILENAME pairs, or --from-build"),
+    (["--from-build", "{empty}"], "has no flasher_args.json"),
+])
+def test_create_bundle_from_build_refuses(run, tmp_path, args, message):
+    build = build_dir(tmp_path)
+    (tmp_path / "empty").mkdir()
+    out = run("create-bundle", "-o", "b.zip",
+              *(a.format(build=build, empty=tmp_path / "empty") for a in args), ok=False)
+    assert message in out
+
+
+def test_name_names_a_bundle_of_pairs(run_offline, tmp_path):
+    out = tmp_path / "b.zip"
+    run_offline(["--partition-table-file", CHIP / "partitions.csv", "create-bundle", "-o", out,
+                 "--name", "Field fix", "--description", "For combine 3", "@factory",
+                 CHIP / "app-v2.bin"])
+    assert manifest_of(out) == {"name": "Field fix", "description": "For combine 3"}
+    assert "Name: Field fix" in run_offline(f"print-bundle -f {out}")
+
+
+def test_name_replaces_the_name_a_manifest_gives(run_offline, tmp_path):
+    import json
+    (tmp_path / "manifest.json").write_text(json.dumps({
+        "name": "Old", "description": "Keeps", "ops": [{"op": "clear-boot"}]}))
+    out = tmp_path / "b.zip"
+    run_offline(f"--partition-table-file {CHIP / 'partitions.csv'} create-bundle -o {out} "
+                f"--manifest {tmp_path / 'manifest.json'} --name New "
+                f"@ota {CHIP / 'app-v2.bin'}")
+    assert manifest_of(out) == {"name": "New", "description": "Keeps", "ops": [{"op": "clear-boot"}]}
+
+
+def test_description_alone_keeps_the_name_a_manifest_gives(run_offline, tmp_path):
+    import json
+    (tmp_path / "manifest.json").write_text(json.dumps({"name": "Kept", "description": "Old"}))
+    out = tmp_path / "b.zip"
+    run_offline(["--partition-table-file", CHIP / "partitions.csv", "create-bundle", "-o", out,
+                 "--manifest", tmp_path / "manifest.json", "--description", "New words",
+                 "@ota", CHIP / "app-v2.bin"])
+    assert manifest_of(out) == {"name": "Kept", "description": "New words"}

@@ -73,12 +73,41 @@ a device that differs elsewhere keeps its own table.
 Pack partition binaries into a bundle. `@factory` and `@ota` add a role file.
 `--flash-partition-table` includes the partition table CSV so
 [`write-bundle`](#write-bundle) flashes it too. `--manifest` adds a
-`manifest.json` and the files its ops name, relative to it.
+`manifest.json` and the files its ops name, relative to it. `--name` and
+`--description` set the bundle's name and description, adding a manifest if
+there is none and replacing what `--manifest` gives if there is.
 
 ```bash
 idftool --partition-table-file partitions.csv create-bundle \
   -o release.zip --flash-partition-table \
   ota_0 build/app.bin storage build/spiffs.bin
+```
+
+### From a build
+
+`--from-build` makes the bundle from an ESP-IDF build directory instead, reading
+its `flasher_args.json`; no partition table option is needed, as the build's own
+is used. `--kind` picks which bundle:
+
+- `reflash` (default): what the build's merged image (`idf.py merge-bin`) does,
+  as partition operations. It carries the partition table, the bootloader, the
+  app as `@factory.bin`, and every other image the build flashes, by the
+  partition it starts. The merged image is one blob from 0x0 to the end of its
+  last image, so it blanks every data partition in that range; the bundle erases
+  those. Partitions past the end are left alone, as the merged image leaves
+  them, and app slots are never erased: `@factory` clears otadata, after which
+  the bootloader ignores them.
+- `factory`: the app alone, as `@factory.bin`. Everything else on the device
+  stays.
+
+The manifest is named after the project, its version and the kind, and
+described by what flashing it does, unless `--name` and `--description` say
+otherwise. It carries the build's chip.
+
+```bash
+idftool create-bundle -o reflash.zip --from-build build
+idftool create-bundle -o factory.zip --from-build build --kind factory \
+  --name "Field fix" --description "Header angle fix for combine 3"
 ```
 
 ## `dump-bundle`
