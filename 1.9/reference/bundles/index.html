@@ -1310,6 +1310,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="create-bundle">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-a-build" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From a build
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1892,6 +1909,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="create-bundle">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-a-build" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From a build
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2075,60 +2109,85 @@ a device that differs elsewhere keeps its own table.</p>
 <p>Pack partition binaries into a bundle. <code>@factory</code> and <code>@ota</code> add a role file.
 <code>--flash-partition-table</code> includes the partition table CSV so
 <a href="#write-bundle"><code>write-bundle</code></a> flashes it too. <code>--manifest</code> adds a
-<code>manifest.json</code> and the files its ops name, relative to it.</p>
+<code>manifest.json</code> and the files its ops name, relative to it. <code>--name</code> and
+<code>--description</code> set the bundle's name and description, adding a manifest if
+there is none and replacing what <code>--manifest</code> gives if there is.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>idftool<span class="w"> </span>--partition-table-file<span class="w"> </span>partitions.csv<span class="w"> </span>create-bundle<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>-o<span class="w"> </span>release.zip<span class="w"> </span>--flash-partition-table<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>ota_0<span class="w"> </span>build/app.bin<span class="w"> </span>storage<span class="w"> </span>build/spiffs.bin
+</code></pre></div>
+<h3 id="from-a-build">From a build<a class="headerlink" href="#from-a-build" title="Permanent link">&para;</a></h3>
+<p><code>--from-build</code> makes the bundle from an ESP-IDF build directory instead, reading
+its <code>flasher_args.json</code>; no partition table option is needed, as the build's own
+is used. <code>--kind</code> picks which bundle:</p>
+<ul>
+<li><code>reflash</code> (default): what the build's merged image (<code>idf.py merge-bin</code>) does,
+  as partition operations. It carries the partition table, the bootloader, the
+  app as <code>@factory.bin</code>, and every other image the build flashes, by the
+  partition it starts. The merged image is one blob from 0x0 to the end of its
+  last image, so it blanks every data partition in that range; the bundle erases
+  those. Partitions past the end are left alone, as the merged image leaves
+  them, and app slots are never erased: <code>@factory</code> clears otadata, after which
+  the bootloader ignores them.</li>
+<li><code>factory</code>: the app alone, as <code>@factory.bin</code>. Everything else on the device
+  stays.</li>
+</ul>
+<p>The manifest is named after the project, its version and the kind, and
+described by what flashing it does, unless <code>--name</code> and <code>--description</code> say
+otherwise. It carries the build's chip.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>idftool<span class="w"> </span>create-bundle<span class="w"> </span>-o<span class="w"> </span>reflash.zip<span class="w"> </span>--from-build<span class="w"> </span>build
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>idftool<span class="w"> </span>create-bundle<span class="w"> </span>-o<span class="w"> </span>factory.zip<span class="w"> </span>--from-build<span class="w"> </span>build<span class="w"> </span>--kind<span class="w"> </span>factory<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>--name<span class="w"> </span><span class="s2">"Field fix"</span><span class="w"> </span>--description<span class="w"> </span><span class="s2">"Header angle fix for combine 3"</span>
 </code></pre></div>
 <h2 id="dump-bundle"><code>dump-bundle</code><a class="headerlink" href="#dump-bundle" title="Permanent link">&para;</a></h2>
 <p>Read every partition off the device into a bundle, always with
 <code>bootloader.bin</code> and <code>partition_table.csv</code>. Without a filename it's named
 <code>{chip}-{mac}-{timestamp}.zip</code>.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>idftool<span class="w"> </span>dump-bundle<span class="w">                 </span><span class="c1"># auto-named</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>idftool<span class="w"> </span>dump-bundle<span class="w"> </span>my-backup.zip
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>idftool<span class="w"> </span>dump-bundle<span class="w">                 </span><span class="c1"># auto-named</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>idftool<span class="w"> </span>dump-bundle<span class="w"> </span>my-backup.zip
 </code></pre></div>
 <h2 id="write-bundle"><code>write-bundle</code><a class="headerlink" href="#write-bundle" title="Permanent link">&para;</a></h2>
 <p>Flash a bundle. It prints the steps first, then checks everything against the
 device before the first write. <code>--hmac-key</code> is the key for an
 <a href="../nvs/#encrypted-nvs">encrypted NVS</a> partition that a <code>set-nvs</code> op edits;
 bundles never carry keys.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>idftool<span class="w"> </span>write-bundle<span class="w"> </span>release.zip
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>idftool<span class="w"> </span>write-bundle<span class="w"> </span>release.zip
 </code></pre></div>
 <p>Takes the <a href="../write-options/">write options</a>.</p>
 <h2 id="print-bundle"><code>print-bundle</code><a class="headerlink" href="#print-bundle" title="Permanent link">&para;</a></h2>
 <p>Inspect a bundle without a device: its manifest, the steps flashing it takes,
 its bootloader's chip, its partition table if it has one, and the app
 descriptions.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="gp">$ </span>idftool<span class="w"> </span>print-bundle<span class="w"> </span>-f<span class="w"> </span>release.zip
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="go">Bundle: release.zip (0x2828d bytes)</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="go">Partition table: partition_table.csv</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="go">Steps:</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="go">  1. Write the partition table (partition_table.csv) if it differs</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="go">  2. Write ota_0.bin to partition 'ota_0'</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="go">Partitions included: ota_0</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="go">Bootloader: none</span>
-<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>
-<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="go">╭──────────┬──────┬─────────┬─────────┬──────┬───────────────╮</span>
-<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="go">│ Name     │ Type │ Subtype │  Offset │ Size │ App           │</span>
-<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="go">├──────────┼──────┼─────────┼─────────┼──────┼───────────────┤</span>
-<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a><span class="go">│ nvs      │ data │ nvs     │  0x9000 │  24K │               │</span>
-<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a><span class="go">│ otadata  │ data │ ota     │  0xf000 │   8K │               │</span>
-<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a><span class="go">│ phy_init │ data │ phy     │ 0x11000 │   4K │               │</span>
-<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="go">│ factory  │ app  │ factory │ 0x20000 │ 192K │ empty         │</span>
-<a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a><span class="go">│ ota_0    │ app  │ ota_0   │ 0x50000 │ 192K │ my-app 1.2.0  │</span>
-<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a><span class="go">│ ota_1    │ app  │ ota_1   │ 0x80000 │ 192K │ empty         │</span>
-<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a><span class="go">│ storage  │ data │ spiffs  │ 0xb0000 │  64K │               │</span>
-<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a><span class="go">╰──────────┴──────┴─────────┴─────────┴──────┴───────────────╯</span>
-<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a>
-<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a><span class="go">Partition 'ota_0' (offset=0x50000):</span>
-<a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a><span class="go">  Project name:     my-app</span>
-<a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a><span class="go">  Version:          1.2.0</span>
-<a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a><span class="go">  IDF version:      v6.0.2</span>
-<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a><span class="go">  Secure version:   0</span>
-<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a><span class="go">  Compiled:         Sep 29 2026 14:30:00</span>
-<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a><span class="go">  ELF SHA256:       4fd8f31259d82483f0fc34d4422b1aefb6ead9da845395d5ea96a135ed32c78a</span>
-<a id="__codelineno-5-30" name="__codelineno-5-30" href="#__codelineno-5-30"></a><span class="go">  Chip:             ESP32S3 (rev 0 to 99)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="gp">$ </span>idftool<span class="w"> </span>print-bundle<span class="w"> </span>-f<span class="w"> </span>release.zip
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="go">Bundle: release.zip (0x2828d bytes)</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="go">Partition table: partition_table.csv</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="go">Steps:</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="go">  1. Write the partition table (partition_table.csv) if it differs</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="go">  2. Write ota_0.bin to partition 'ota_0'</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="go">Partitions included: ota_0</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="go">Bootloader: none</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>
+<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="go">╭──────────┬──────┬─────────┬─────────┬──────┬───────────────╮</span>
+<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="go">│ Name     │ Type │ Subtype │  Offset │ Size │ App           │</span>
+<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="go">├──────────┼──────┼─────────┼─────────┼──────┼───────────────┤</span>
+<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="go">│ nvs      │ data │ nvs     │  0x9000 │  24K │               │</span>
+<a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="go">│ otadata  │ data │ ota     │  0xf000 │   8K │               │</span>
+<a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a><span class="go">│ phy_init │ data │ phy     │ 0x11000 │   4K │               │</span>
+<a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a><span class="go">│ factory  │ app  │ factory │ 0x20000 │ 192K │ empty         │</span>
+<a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a><span class="go">│ ota_0    │ app  │ ota_0   │ 0x50000 │ 192K │ my-app 1.2.0  │</span>
+<a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a><span class="go">│ ota_1    │ app  │ ota_1   │ 0x80000 │ 192K │ empty         │</span>
+<a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a><span class="go">│ storage  │ data │ spiffs  │ 0xb0000 │  64K │               │</span>
+<a id="__codelineno-6-21" name="__codelineno-6-21" href="#__codelineno-6-21"></a><span class="go">╰──────────┴──────┴─────────┴─────────┴──────┴───────────────╯</span>
+<a id="__codelineno-6-22" name="__codelineno-6-22" href="#__codelineno-6-22"></a>
+<a id="__codelineno-6-23" name="__codelineno-6-23" href="#__codelineno-6-23"></a><span class="go">Partition 'ota_0' (offset=0x50000):</span>
+<a id="__codelineno-6-24" name="__codelineno-6-24" href="#__codelineno-6-24"></a><span class="go">  Project name:     my-app</span>
+<a id="__codelineno-6-25" name="__codelineno-6-25" href="#__codelineno-6-25"></a><span class="go">  Version:          1.2.0</span>
+<a id="__codelineno-6-26" name="__codelineno-6-26" href="#__codelineno-6-26"></a><span class="go">  IDF version:      v6.0.2</span>
+<a id="__codelineno-6-27" name="__codelineno-6-27" href="#__codelineno-6-27"></a><span class="go">  Secure version:   0</span>
+<a id="__codelineno-6-28" name="__codelineno-6-28" href="#__codelineno-6-28"></a><span class="go">  Compiled:         Sep 29 2026 14:30:00</span>
+<a id="__codelineno-6-29" name="__codelineno-6-29" href="#__codelineno-6-29"></a><span class="go">  ELF SHA256:       4fd8f31259d82483f0fc34d4422b1aefb6ead9da845395d5ea96a135ed32c78a</span>
+<a id="__codelineno-6-30" name="__codelineno-6-30" href="#__codelineno-6-30"></a><span class="go">  Chip:             ESP32S3 (rev 0 to 99)</span>
 </code></pre></div>
 
 
