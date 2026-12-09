@@ -34,6 +34,7 @@ from rich.segment import ControlType
 from rich.text import Text
 from esptool.util import get_bytes, pad_to
 
+from idftool.apps import TABLE_SEARCH_END, forget_device_partition_table_offset
 from idftool.display import say
 
 #: What esptool writes from: a file name, the bytes themselves, or a binary file.
@@ -652,6 +653,8 @@ def write_flash(esp: ESPLoader, addr_data: Sequence[tuple[int, ImageSource]],
 
     Every other keyword argument goes straight through.
     """
+    if any(address < TABLE_SEARCH_END for address, _ in addr_data):
+        forget_device_partition_table_offset(esp)
     skip_flashed = kwargs.pop('skip_flashed', False)
     diff = kwargs.pop('diff', False)
     if skip_flashed or diff:

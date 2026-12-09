@@ -582,7 +582,8 @@ def test_an_attached_state_reads_only_what_the_operation_needs(held):
     assert held.reads == []  # the table comes from the image
 
     factory(state, CHIP / "app-v2.bin")
-    assert {offset for offset, _ in held.reads} == {PARTITION_TABLE_OFFSET}
+    # Each sector up to the table, for where it is, then the table.
+    assert {offset for offset, _ in held.reads} == set(range(0, PARTITION_TABLE_OFFSET + 1, 0x1000))
 
 
 # --- NVS and filesystems --------------------------------------------------------------------
@@ -1209,6 +1210,7 @@ def test_a_reflash_bundle_from_a_build_does_what_its_merged_image_does(run, tmp_
         "description": "Partition table, bootloader, app; erases nvs, phy_init — "
                        "the same result as the merged image",
         "chip": "esp32s3",
+        "partition_table_offset": "0x8000",
         "ops": [{"op": "erase", "partition": "nvs"}, {"op": "erase", "partition": "phy_init"}],
     }
 
@@ -1287,3 +1289,153 @@ def test_description_alone_keeps_the_name_a_manifest_gives(run_offline, tmp_path
                  "--manifest", tmp_path / "manifest.json", "--description", "New words",
                  "@ota", CHIP / "app-v2.bin"])
     assert manifest_of(out) == {"name": "Kept", "description": "New words"}
+
+
+# --- Where the partition table is ------------------------------------------------------------
+
+#: A layout that leaves 0x8000 to 0x11000 free, so its table can sit anywhere up to 0x10000.
+HIGH = "nvs, data, nvs, 0x11000, 0x6000,\nfactory, app, factory, 0x20000, 0x30000,\n"
+
+
+def table_binary(csv, offset=0x8000):
+    from idftool.partitions import parse_partition_table_csv
+    return parse_partition_table_csv(csv, "test", offset, 0x0, None).to_binary()
+
+
+def place_table(esp, offset, csv=HIGH):
+    """`csv`'s table at `offset`, and none at 0x8000 unless that is `offset`."""
+    esp.flash[0x8000:0x9000] = b"\xff" * 0x1000
+    esp.flash[offset:offset + 0x1000] = table_binary(csv, offset).ljust(0x1000, b"\xff")
+
+
+def test_the_table_is_found_where_the_build_put_it(run, esp):
+    place_table(esp, 0x10000)
+    out = run("print-table")
+    assert "factory" in out and "phy_init" not in out
+
+
+def test_the_lowest_table_is_the_one_in_use(run, esp):
+    esp.flash[0x10000:0x11000] = table_binary(HIGH, 0x10000).ljust(0x1000, b"\xff")
+    assert "phy_init" in run("print-table")
+
+
+def test_a_copy_of_a_table_inside_its_own_layout_is_not_taken_for_it(run, esp):
+    copy = esp.region(0x8000, 0x1000)
+    esp.flash[0x8000:0x9000] = b"\xff" * 0x1000
+    esp.flash[0xa000:0xb000] = copy  # inside its own nvs, as an OTA table update stages one
+    assert "No partition table in the first 128 KiB of the device" in run("print-table", ok=False)
+
+
+def test_an_explicit_offset_on_erased_flash_says_so(run, esp):
+    esp.flash[0x8000:0x9000] = b"\xff" * 0x1000
+    assert "No partition table in the device at offset 0x8000: the flash there is erased" in \
+        run("--partition-table-offset", "0x8000", "print-table", ok=False)
+
+
+def test_a_table_written_to_a_blank_device_goes_at_0x8000(run, esp):
+    esp.flash[0x8000:0x9000] = b"\xff" * 0x1000
+    run("write-table", CHIP / "partition-table.bin")
+    assert esp.region(0x8000, 2) == b"\xaa\x50"
+    assert "phy_init" in run("print-table")
+
+
+def test_an_image_without_a_table_says_so(run, tmp_path):
+    image = bytearray((CHIP / "flash-image.bin").read_bytes())
+    image[0x8000:0x9000] = b"\xff" * 0x1000
+    (tmp_path / "blank.bin").write_bytes(bytes(image))
+    assert "No partition table in the first 128 KiB of the image" in \
+        run("print-image", "-f", tmp_path / "blank.bin", ok=False)
+
+
+def test_the_table_is_looked_for_in_the_first_128_kib(run, esp):
+    place_table(esp, 0x1F000, "factory, app, factory, 0x20000, 0x30000,\n")
+    assert "factory" in run("print-table")
+
+
+def test_a_table_past_the_first_128_kib_is_not_looked_for(run, esp):
+    place_table(esp, 0x20000, "factory, app, factory, 0x30000, 0x30000,\n")
+    assert "No partition table in the first 128 KiB of the device" in run("print-table", ok=False)
+
+
+def test_a_bundle_moves_the_table_where_its_manifest_says(run, esp):
+    place_table(esp, 0x8000)
+    bundle("b.zip", {"partition_table.csv": HIGH, "manifest.json": {"partition_table_offset": "0x10000"}})
+    out = run("write-bundle", "b.zip")
+    assert "partition table: moved 0x8000 → 0x10000" in out  # though the layout matches
+    assert esp.region(0x10000, 0x1000) == table_binary(HIGH, 0x10000).ljust(0x1000, b"\xff")
+    assert "Erasing the old partition table at 0x8000" in out
+    assert esp.region(0x8000, 0x1000) == b"\xff" * 0x1000
+    assert "factory" in run("print-table")
+
+
+def test_a_bundle_whose_table_is_where_its_manifest_says_writes_none(run, esp):
+    place_table(esp, 0x10000)
+    bundle("b.zip", {"partition_table.csv": HIGH, "manifest.json": {"partition_table_offset": 0x10000}})
+    assert "Partition table already matches; not written" in run("write-bundle", "b.zip")
+
+
+def test_a_bundle_that_requires_the_layout_refuses_to_move_the_table(run, esp):
+    place_table(esp, 0x8000)
+    bundle("b.zip", {"partition_table.csv": HIGH,
+                     "manifest.json": {"partition_table_offset": "0x10000", "table": "require"}})
+    out = run("write-bundle", "b.zip", ok=False)
+    assert "This bundle puts the partition table at 0x10000, but this device's is at 0x8000" in out
+    assert esp.region(0x10000, 2) == b"\xff\xff"
+
+
+@pytest.mark.parametrize("value", ["0x10001", "sixteen", 0, True, []])
+def test_a_table_offset_that_cannot_be_one_is_refused(run_offline, tmp_path, value):
+    path = bundle(tmp_path / "b.zip", {"partition_table.csv": HIGH, "manifest.json": {"partition_table_offset": value}})
+    assert '"partition_table_offset" must be a flash offset on a sector boundary' in \
+        run_offline(f"print-bundle -f {path}", expect_error=True)
+
+
+def test_print_bundle_says_where_the_table_goes(run_offline, tmp_path):
+    path = bundle(tmp_path / "b.zip", {"partition_table.csv": HIGH, "manifest.json": {"partition_table_offset": "0x10000"}})
+    assert "Partition table: partition_table.csv at 0x10000" in run_offline(f"print-bundle -f {path}")
+
+
+def test_an_image_is_read_where_its_table_is(run, tmp_path):
+    image = bytearray((CHIP / "flash-image.bin").read_bytes())
+    image[0x8000:0x9000] = b"\xff" * 0x1000
+    image[0x10000:0x11000] = table_binary(HIGH, 0x10000).ljust(0x1000, b"\xff")
+    (tmp_path / "moved.bin").write_bytes(bytes(image))
+    out = run("print-image", "-f", tmp_path / "moved.bin")
+    assert "factory" in out and "phy_init" not in out
+
+
+def test_a_caller_with_its_own_connection_finds_the_table_once(esp):
+    """partition_table_offset is for a tool that drives its own ESPLoader, such as esp-dut."""
+    from idftool import partition_table_offset
+
+    place_table(esp, 0x10000)
+    assert partition_table_offset(esp) == 0x10000
+    reads = len(esp.reads)
+    assert partition_table_offset(esp) == 0x10000
+    assert len(esp.reads) == reads
+
+
+def test_the_table_is_looked_for_again_once_idftool_writes_where_it_looks(esp):
+    from idftool import partition_table_offset
+    from idftool.flash import write_flash
+
+    place_table(esp, 0x10000)
+    assert partition_table_offset(esp) == 0x10000
+    write_flash(esp=esp, addr_data=[(0x8000, table_binary(HIGH, 0x8000))])
+    assert partition_table_offset(esp) == 0x8000
+
+
+def test_the_public_api_takes_the_offset_by_name():
+    from esp_idf_defs.partitions import PartitionTable
+    from idftool import State
+    from idftool.state import Loaded
+
+    loaded = Loaded(None, PartitionTable(), None, None)
+    assert loaded.partition_table_offset == PARTITION_TABLE_OFFSET
+    state = State(port=None, baud=115200, no_reset=True, partition_table_file=None,
+                  partition_table_offset=0x9000, partition_table_size=0xC00,
+                  primary_bootloader_offset=0x0, recovery_bootloader_offset=None)
+    assert state.partition_table_offset == 0x9000
+    assert state.virtual_entries(PartitionTable())[0].offset == 0x9000
+    state.partition_table_offset = None
+    assert state.partition_table_offset == PARTITION_TABLE_OFFSET

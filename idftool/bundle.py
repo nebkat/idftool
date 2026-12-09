@@ -12,6 +12,9 @@ File                                      Operation
 ========================================  ================================================
 
 Only top-level entries count; files the manifest's ops use go in a subdirectory.
+
+The manifest's ``partition_table_offset`` says where the bundle's table goes (``"0x10000"``, or a
+number). Without it, the table goes where the device's table is.
 """
 import json
 import os.path
@@ -49,6 +52,22 @@ WRITING_OPS = ('write', 'erase', 'write-fs', 'edit-fs')
 
 class BundleError(RuntimeError):
     """A bundle that cannot be read, or cannot be flashed onto this device."""
+
+
+def _table_offset(value: object) -> int:
+    """A manifest's ``partition_table_offset``: a number, or a string such as ``"0x10000"``, on a sector boundary."""
+    offset: Optional[int] = None
+    if isinstance(value, int) and not isinstance(value, bool):
+        offset = value
+    elif isinstance(value, str):
+        try:
+            offset = int(value, 0)
+        except ValueError:
+            pass
+    if offset is None or offset <= 0 or offset % 0x1000:
+        raise BundleError('manifest.json: "partition_table_offset" must be a flash offset on a sector boundary, '
+                          'e.g. "0x10000"')
+    return offset
 
 
 def normalise_chip(name: str) -> str:
@@ -155,6 +174,8 @@ class Manifest:
     table: str = 'update'
     table_match: str = 'exact'
     ops: list[Op] = field(default_factory=list)
+    #: Where the bundle's table goes, or None for where the device's is (see the module).
+    table_offset: Optional[int] = None
 
     @classmethod
     def from_json(cls, data: object) -> 'Manifest':
@@ -180,8 +201,10 @@ class Manifest:
         ops = data.get('ops')
         if ops is not None and (not isinstance(ops, list) or not ops):
             raise BundleError('manifest.json: "ops" must be a non-empty list')
+        table_offset = data.get('partition_table_offset')
         return cls(name, description, chip, table, table_match,
-                   [Op.from_json(i, op) for i, op in enumerate(ops or [], 1)])
+                   [Op.from_json(i, op) for i, op in enumerate(ops or [], 1)],
+                   _table_offset(table_offset) if table_offset is not None else None)
 
 
 @dataclass
@@ -361,11 +384,13 @@ def bundle_from_build(build_dir: str, kind: str, name: Optional[str] = None,
         name = f"{project_name or os.path.basename(os.path.normpath(build_dir))} ({kind})"
 
     def built(entries: list[tuple[str, bytes]], summary: str,
-              ops: Optional[list[dict[str, str]]] = None, notes: Optional[list[str]] = None
-              ) -> BuiltBundle:
+              ops: Optional[list[dict[str, str]]] = None, notes: Optional[list[str]] = None,
+              table_offset: Optional[int] = None) -> BuiltBundle:
         data: dict[str, Any] = {'name': name, 'description': description or summary}
         if chip:
             data['chip'] = normalise_chip(chip)
+        if table_offset is not None:
+            data['partition_table_offset'] = f"{table_offset:#x}"
         if ops:
             data['ops'] = ops
         return BuiltBundle([*entries, (MANIFEST, json.dumps(data, indent=2).encode())],
@@ -385,6 +410,7 @@ def bundle_from_build(build_dir: str, kind: str, name: Optional[str] = None,
                           "factory bundle can be made from this build")
     table_bytes = read(table_file)
     table = require_partitions(PartitionTable.from_binary(table_bytes), table_file)
+    table_offset = int(args['partition-table']['offset'], 16)
 
     # Everything flash_files places, as (offset, file).
     flash_files = [(int(offset, 16), file) for offset, file in (args.get('flash_files') or {}).items()]
@@ -415,7 +441,7 @@ def bundle_from_build(build_dir: str, kind: str, name: Optional[str] = None,
     if erase:
         summary += f"; erases {', '.join(erase)}"
     summary += " — the same result as the merged image"
-    return built(entries, summary, [{'op': 'erase', 'partition': p} for p in erase], notes)
+    return built(entries, summary, [{'op': 'erase', 'partition': p} for p in erase], notes, table_offset)
 
 
 # --- checking a bundle against a device ---------------------------------------------------
@@ -484,20 +510,26 @@ class BundleCheck:
     #: Partitions the bundle uses, by name.
     used: set[str] = field(default_factory=set)
     problems: list[str] = field(default_factory=list)
+    #: Where the device's table is and where the bundle's goes, when they differ.
+    table_move: Optional[tuple[int, int]] = None
 
     @property
     def table_changes(self) -> bool:
-        return self.table is not None and bool(self.differences)
+        return self.table is not None and (bool(self.differences) or self.table_move is not None)
 
     @property
     def can_keep_layout(self) -> bool:
-        """The device's differing table may stay: allowed, and nothing the bundle uses differs."""
+        """The device's differing table may stay: allowed, it stays where the bundle's would go,
+        and nothing the bundle uses differs."""
         return (self.table_changes and self.match == 'used' and self.device_table is not None
-                and not any(d.name in self.used for d in self.differences))
+                and self.table_move is None and not any(d.name in self.used for d in self.differences))
 
     @property
     def blocker(self) -> Optional[str]:
         if self.table_changes and self.policy == 'require' and not self.can_keep_layout:
+            if self.table_move is not None and self.device_table is not None:
+                old, new = self.table_move
+                return f"This bundle puts the partition table at {new:#x}, but this device's is at {old:#x}"
             if self.device_table is None:
                 return "This bundle needs a device that already has its partition layout, and this one has none"
             if self.match == 'used':
@@ -509,9 +541,12 @@ class BundleCheck:
 
 
 def check_bundle(bundle: Bundle, device_table: Optional[PartitionTable],
-                 virtual_names: Collection[Optional[str]] = ()) -> BundleCheck:
+                 virtual_names: Collection[Optional[str]] = (),
+                 table_move: Optional[tuple[int, int]] = None) -> BundleCheck:
     """Check `bundle` against the device's table. Names resolve against the bundle's table if
-    it carries one, else the device's; `virtual_names` (the bootloader, the table) always do."""
+    it carries one, else the device's; `virtual_names` (the bootloader, the table) always do.
+    `table_move` is where the device's table is and where the bundle's goes, when they differ:
+    the table is then written even where it matches."""
     table = bundle.table
     current = table if table is not None else device_table
     used: set[str] = set()
@@ -569,7 +604,7 @@ def check_bundle(bundle: Bundle, device_table: Optional[PartitionTable],
         bundle.manifest.table if bundle.manifest else 'update',
         bundle.manifest.table_match if bundle.manifest else 'exact',
         compare_tables(table, device_table) if table is not None else [],
-        used, problems)
+        used, problems, table_move)
 
 
 def role_conflicts(bundle: Bundle, table: PartitionTable) -> list[str]:

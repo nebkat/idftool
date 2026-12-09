@@ -3,12 +3,14 @@ import os.path
 import struct
 from dataclasses import dataclass
 from typing import Callable, ClassVar, Optional
+from weakref import WeakKeyDictionary
 
 from esptool import ESPLoader
 from esptool.targets import CHIP_DEFS
 
 from esp_idf_defs import AppDescription, ImageHeader, ImageMetadata, ChipId
-from esp_idf_defs.partitions import PartitionTable, PartitionDefinition, APP_TYPE, BOOTLOADER_TYPE
+from esp_idf_defs.partitions import PartitionTable, PartitionDefinition, APP_TYPE, BOOTLOADER_TYPE, \
+    PARTITION_TABLE_OFFSET, PARTITION_TABLE_SIZE, PARTITION_TABLE_TYPE, SUBTYPES
 
 from idftool.display import print_partition_table
 
@@ -146,6 +148,69 @@ def find_bootloader(read: Callable[[int, int], bytes],
         if found is not None and found.offset == offset:
             return found
     return None
+
+
+#: The partition table is looked for in this much flash from its start (:func:`find_partition_table`).
+#: A build puts it straight after the bootloader, 0x8000 by default; past this would be unusual.
+TABLE_SEARCH_END = 0x20000
+
+
+def is_primary_table_at(data: bytes, offset: int) -> bool:
+    """Whether `data`, read at `offset`, is a partition table a bootloader could read from there:
+    one that parses, has partitions, and keeps them all past itself. A copy of a table kept in one
+    of its own partitions, as an OTA table update stages one, lies inside its layout instead."""
+    if data[:2] != PartitionDefinition.MAGIC_BYTES:
+        return False
+    try:
+        table = PartitionTable.from_binary(data)
+    except (RuntimeError, ValueError):
+        return False
+    primary = {BOOTLOADER_TYPE: SUBTYPES[BOOTLOADER_TYPE]['primary'],
+               PARTITION_TABLE_TYPE: SUBTYPES[PARTITION_TABLE_TYPE]['primary']}
+    return len(table) > 0 and all(p.offset >= offset + PARTITION_TABLE_SIZE for p in table
+                                  if primary.get(p.type) != p.subtype)
+
+
+def find_partition_table(read: Callable[[int, int], bytes]) -> Optional[int]:
+    """Where the partition table is: the first sector in the first 128 KiB of flash
+    (:data:`TABLE_SEARCH_END`) holding one (:func:`is_primary_table_at`), or None. The lowest wins,
+    as a table is moved up by writing the new one before the bootloader that reads it, so until
+    then the old one is in use."""
+    for offset in range(0, TABLE_SEARCH_END, 0x1000):
+        if read(offset, 2) == PartitionDefinition.MAGIC_BYTES and \
+                is_primary_table_at(read(offset, PARTITION_TABLE_SIZE), offset):
+            return offset
+    return None
+
+
+#: Where :func:`find_partition_table` last found each connected device's table; forgotten whenever
+#: idftool writes where it looks.
+_device_found_table_offsets: 'WeakKeyDictionary[ESPLoader, Optional[int]]' = WeakKeyDictionary()
+
+
+def device_found_table_offset(esp: ESPLoader) -> Optional[int]:
+    """:func:`find_partition_table` on `esp`, read once until idftool writes where it looks."""
+    if esp not in _device_found_table_offsets:
+        _device_found_table_offsets[esp] = find_partition_table(
+            lambda offset, length: esp.read_flash(offset, length))
+    return _device_found_table_offsets[esp]
+
+
+def partition_table_offset(esp: ESPLoader) -> int:
+    """Where the partition table is on the chip `esp` is connected to: where one is found
+    (:func:`find_partition_table`), else ESP-IDF's default, 0x8000, where a table placed on a chip
+    without one goes.
+
+    For a caller driving its own connection, so a tool needs no rule of its own for where a
+    device's table is. Read once per connection (:func:`forget_device_partition_table_offset`)."""
+    found = device_found_table_offset(esp)
+    return found if found is not None else PARTITION_TABLE_OFFSET
+
+
+def forget_device_partition_table_offset(esp: ESPLoader) -> None:
+    """Have the next :func:`device_found_table_offset` look again."""
+    _device_found_table_offsets.pop(esp, None)
+
 
 def load_app_binary(esp: ESPLoader, app_binary_file: str, partition: PartitionDefinition) -> tuple[bytes, ImageMetadata]:
     app_binary_size = os.path.getsize(app_binary_file)

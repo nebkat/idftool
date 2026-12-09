@@ -68,6 +68,11 @@ happens when it differs:
 for only the partitions the bundle writes, erases, edits or boots. With `used`,
 a device that differs elsewhere keeps its own table.
 
+`partition_table_offset` (`"0x10000"`, or a number) says where the bundle's table goes;
+without it, where the device's table is. A table that moves is written even
+where its layout matches, and the old one is erased; `require` refuses the
+move.
+
 ## `create-bundle`
 
 Pack partition binaries into a bundle. `@factory` and `@ota` add a role file.
@@ -102,7 +107,8 @@ is used. `--kind` picks which bundle:
 
 The manifest is named after the project, its version and the kind, and
 described by what flashing it does, unless `--name` and `--description` say
-otherwise. It carries the build's chip.
+otherwise. It carries the build's chip, and a reflash bundle the build's
+partition table offset as `partition_table_offset`.
 
 ```bash
 idftool create-bundle -o reflash.zip --from-build build
@@ -143,7 +149,7 @@ descriptions.
 ```console
 $ idftool print-bundle -f release.zip
 Bundle: release.zip (0x2828d bytes)
-Partition table: partition_table.csv
+Partition table: partition_table.csv at 0x8000
 Steps:
   1. Write the partition table (partition_table.csv) if it differs
   2. Write ota_0.bin to partition 'ota_0'
