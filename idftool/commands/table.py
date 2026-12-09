@@ -16,7 +16,7 @@ from idftool.state import State
 def print_table(state: State, table_file: Optional[str]) -> None:
     if table_file:
         partition_table = load_partition_table_file(
-            table_file, state.partition_table_offset,
+            table_file, state.table_offset(),
             state.primary_bootloader_offset, state.recovery_bootloader_offset)
         print(f"Partition table: {table_file}")
         print()
@@ -37,7 +37,7 @@ def cmd_print_table(state: State, table_file: Optional[str]) -> None:
 def create_table(state: State, input_file: str, output_file: str,
                  output_format: Optional[str]) -> None:
     partition_table = load_partition_table_file(
-        input_file, state.partition_table_offset,
+        input_file, state.table_offset(),
         state.primary_bootloader_offset, state.recovery_bootloader_offset)
     resolved_format = resolve_partition_table_format(output_file, output_format)
     write_partition_table_file(partition_table, output_file, resolved_format)
@@ -88,12 +88,13 @@ def cmd_dump_table(state: State, output_file: Optional[str], output_format: Opti
 
 def write_table(state: State, table_file: str, force: bool) -> None:
     esp = state.connect()
+    table_offset = state.table_offset()
     partition_table = load_partition_table_file(
-        table_file, state.partition_table_offset,
+        table_file, table_offset,
         state.primary_bootloader_offset, state.recovery_bootloader_offset)
 
     try:
-        partition_table.verify(partition_table_offset=state.partition_table_offset)
+        partition_table.verify(partition_table_offset=table_offset)
     except RuntimeError as e:
         if not force:
             raise RuntimeError(
@@ -106,10 +107,10 @@ def write_table(state: State, table_file: str, force: bool) -> None:
     if not state.quiet:
         print_partition_table(partition_table)
         print()
-    say(f"Writing partition table ({len(binary):#x} bytes) to offset {state.partition_table_offset:#x}...")
+    say(f"Writing partition table ({len(binary):#x} bytes) to offset {table_offset:#x}...")
     say("Note: this replaces only the partition map; existing partition data on flash is not moved, "
         "resized, or erased. A table that no longer matches the flash contents can make the device unbootable.")
-    write_flash(esp=esp, addr_data=[(state.partition_table_offset, binary)], flash_size='detect',
+    write_flash(esp=esp, addr_data=[(table_offset, binary)], flash_size='detect',
                 skip_flashed=True, diff=True)
     say("Partition table written")
 
