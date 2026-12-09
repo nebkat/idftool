@@ -195,9 +195,9 @@ class Manifest:
         table = data.get('table', 'update')
         if table not in POLICIES:
             raise BundleError(f"manifest.json: \"table\" must be one of {', '.join(POLICIES)}")
-        table_match = data.get('tableMatch', 'exact')
+        table_match = data.get('partition_table_match', 'exact')
         if table_match not in MATCHES:
-            raise BundleError(f"manifest.json: \"tableMatch\" must be one of {', '.join(MATCHES)}")
+            raise BundleError(f"manifest.json: \"partition_table_match\" must be one of {', '.join(MATCHES)}")
         ops = data.get('ops')
         if ops is not None and (not isinstance(ops, list) or not ops):
             raise BundleError('manifest.json: "ops" must be a non-empty list')

@@ -64,7 +64,7 @@ happens when it differs:
 - `ask`: show the differences and ask. `-y` answers yes.
 - `require`: never write it, and refuse the device.
 
-`tableMatch` says which differences count: `exact` (default) for any, or `used`
+`partition_table_match` says which differences count: `exact` (default) for any, or `used`
 for only the partitions the bundle writes, erases, edits or boots. With `used`,
 a device that differs elsewhere keeps its own table.
 

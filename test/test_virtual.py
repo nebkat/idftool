@@ -714,7 +714,7 @@ def test_require_refuses_a_differing_table(run, esp):
 
 def test_require_used_keeps_a_layout_that_differs_elsewhere(run, esp):
     bundle("b.zip", {"partition_table.csv": MOVED, "ota_0.bin": app(1), "manifest.json": {
-        "table": "require", "tableMatch": "used"}})
+        "table": "require", "partition_table_match": "used"}})
     assert "the device's is kept" in run("write-bundle", "b.zip")
     assert not [w for w in esp.writes if w[0] == 0x8000]
     assert esp.region(OTA_0[0], len(app(1))) == app(1)
@@ -722,7 +722,7 @@ def test_require_used_keeps_a_layout_that_differs_elsewhere(run, esp):
 
 def test_require_used_refuses_a_layout_that_differs_where_it_writes(run, esp):
     bundle("b.zip", {"partition_table.csv": MOVED, "storage.bin": b"x", "manifest.json": {
-        "table": "require", "tableMatch": "used"}})
+        "table": "require", "partition_table_match": "used"}})
     assert "differs where this bundle writes" in run("write-bundle", "b.zip", ok=False)
 
 
