@@ -11,7 +11,7 @@ from idftool.flash import write_flash
 from idftool.params import INPUT_FILE
 from idftool.partitions import load_partition_table_file, resolve_partition_table_format, \
     write_partition_table_file
-from idftool.state import State
+from idftool.state import State, check_table_row
 
 def print_table(state: State, table_file: Optional[str]) -> None:
     if table_file:
@@ -88,10 +88,13 @@ def cmd_dump_table(state: State, output_file: Optional[str], output_format: Opti
 
 def write_table(state: State, table_file: str, force: bool) -> None:
     esp = state.connect()
-    table_offset = state.table_offset()
+    # Where the device's bootloader reads its table.
+    recorded = state.recorded_table_offset()
+    table_offset = state.resolve_table_offset(recorded, writing=True, force=force)
     partition_table = load_partition_table_file(
         table_file, table_offset,
         state.primary_bootloader_offset, state.recovery_bootloader_offset)
+    check_table_row(partition_table, recorded, writing=True, force=force)
 
     try:
         partition_table.verify(partition_table_offset=table_offset)
@@ -117,7 +120,8 @@ def write_table(state: State, table_file: str, force: bool) -> None:
 
 @cli.command('write-table', help='Flash a partition table from a CSV or binary file to the device')
 @click.argument('table_file', type=INPUT_FILE)
-@click.option('--force', is_flag=True, help="Flash even if the partition table fails verification or doesn't fit in flash")
+@click.option('--force', is_flag=True, help="Flash even if the partition table fails verification, doesn't fit in flash, or isn't "
+                   "where the bootloader records it")
 @pass_state
 def cmd_write_table(state: State, table_file: str, force: bool) -> None:
     return write_table(state, table_file, force)

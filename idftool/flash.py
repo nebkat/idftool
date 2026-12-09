@@ -136,7 +136,7 @@ def flash_options(f: _Command) -> _Command:
         click.option('--encrypt', is_flag=True, help='Encrypt the data as it is written'),
         click.option('--force', is_flag=True,
                      help='Ignore safety and content checks (chip mismatch, secure boot, '
-                          'flash size)'),
+                          'flash size, partition table offset)'),
         click.option('--ignore-flash-enc-efuse', is_flag=True,
                      help='Ignore the flash encryption eFuse settings'),
         click.option('--no-progress', is_flag=True, help='Do not print progress while writing'),

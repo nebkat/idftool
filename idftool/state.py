@@ -20,7 +20,9 @@ from esp_idf_defs.partitions import PartitionTable, PartitionDefinition, \
     BOOTLOADER_TYPE, SUBTYPES, PARTITION_TABLE_OFFSET, PARTITION_TABLE_SIZE, PARTITION_TABLE_TYPE
 
 from idftool import network
-from idftool.apps import device_found_table_offset, find_partition_table
+from idftool.apps import BOOTLOADER_OFFSETS, device_flash_size, \
+    device_found_table_offset, device_partition_table_offset, find_partition_table, \
+    recorded_partition_table_offset
 from idftool.display import print_partition_table, say
 from idftool.partitions import check_image_file, image_reader, is_erased, load_partition_table_file, \
     read_otadata, require_partitions
@@ -31,6 +33,31 @@ def get_esp(port: str, baud: int, *, kill_holders: bool = False) -> ESPLoader:
     network.prepare(port)
     warn_holders(port, kill=kill_holders)
     return detect_chip(port, baud=baud).run_stub()
+
+
+def check_table_offset(declared: int, recorded: Optional[int], what: str, *, writing: bool, force: bool) -> None:
+    """Check a table `declared` at an offset by `what` against where the bootloader `recorded`
+    it (None if it records none, and anything goes). A table written elsewhere is one the
+    bootloader won't find: refused unless `force`. Reading one elsewhere is only warned about,
+    as a leftover table can be worth a look."""
+    if recorded is None or declared == recorded:
+        return
+    mismatch = f"{what} puts the partition table at {declared:#x}, but the bootloader records {recorded:#x}"
+    if not writing:
+        print(f"Warning: {mismatch}; reading {declared:#x}", file=sys.stderr)
+    elif not force:
+        raise RuntimeError(f"{mismatch}, so it would not find the table there. Re-run with --force to write it "
+                           "anyway.")
+    else:
+        say(f"Warning: {mismatch} (writing it anyway, --force)")
+
+
+def check_table_row(partition_table: PartitionTable, recorded: Optional[int], *, writing: bool, force: bool) -> None:
+    """:func:`check_table_offset` for the table's own primary ``partition_table`` row, if it has one."""
+    row = next((e for e in partition_table
+                if e.type == PARTITION_TABLE_TYPE and e.subtype == SUBTYPES[e.type]['primary']), None)
+    if row is not None:
+        check_table_offset(row.offset, recorded, f"The table's {row.name} row", writing=writing, force=force)
 
 
 @dataclass
@@ -147,6 +174,21 @@ class State:
     def partition_table_offset(self, offset: Optional[int]) -> None:
         self.explicit_partition_table_offset = offset
 
+    def recorded_table_offset(self, image: Optional[Callable[[int, int], bytes]] = None,
+                              image_size: Optional[int] = None) -> Optional[int]:
+        """Where the bootloader records the partition table: the one in the flash image `image`
+        reads (``read(offset, length)``, `image_size` bytes long), or the connected device's when
+        no image is given. None if it records none, or nothing is connected."""
+        if image is not None:
+            return recorded_partition_table_offset(image, sorted(set(BOOTLOADER_OFFSETS.values())), image_size)
+        if self.esp is None:
+            return None
+        bootloader = self.primary_bootloader_offset
+        if bootloader is None:
+            bootloader = self.esp.BOOTLOADER_FLASH_OFFSET
+        esp = self.esp
+        return device_partition_table_offset(esp, bootloader, lambda: device_flash_size(esp))
+
     def found_table_offset(self, image: Optional[Callable[[int, int], bytes]] = None) -> Optional[int]:
         """Where a partition table is (:func:`find_partition_table`): in the flash image `image`
         reads, or on the connected device when no image is given. None if there is none, or
@@ -157,50 +199,65 @@ class State:
             return None
         return device_found_table_offset(self.esp)
 
-    def table_offset(self, image: Optional[Callable[[int, int], bytes]] = None) -> int:
-        """Where the partition table goes: ``--partition-table-offset``, else where a table is in
-        the flash image `image` reads or on the device (:meth:`found_table_offset`), else ESP-IDF's
-        default, for a table placed on a chip without one or laid out with no device."""
-        if self.explicit_partition_table_offset is not None:
-            return self.explicit_partition_table_offset
-        found = self.found_table_offset(image)
-        return found if found is not None else PARTITION_TABLE_OFFSET
+    def resolve_table_offset(self, recorded: Optional[int], image: Optional[Callable[[int, int], bytes]] = None, *,
+                             writing: bool = False, force: bool = False, required: bool = False) -> int:
+        """``--partition-table-offset``, else `recorded`, else where a table is in `image` or on
+        the device (:meth:`found_table_offset`), else ESP-IDF's default, for a table placed on a
+        chip without one or laid out with no device; with `required`, raises instead. An explicit
+        offset the bootloader doesn't record is checked by :func:`check_table_offset`."""
+        explicit = self.explicit_partition_table_offset
+        if explicit is None:
+            if recorded is not None:
+                return recorded
+            found = self.found_table_offset(image)
+            if found is None and required:
+                where = "the image" if image is not None else "the device"
+                raise RuntimeError(f"No partition table in the first 128 KiB of {where}")
+            return found if found is not None else PARTITION_TABLE_OFFSET
+        check_table_offset(explicit, recorded, "--partition-table-offset", writing=writing, force=force)
+        return explicit
 
-    def read_table_offset(self, image: Optional[Callable[[int, int], bytes]] = None) -> int:
-        """Where to read the partition table: ``--partition-table-offset``, else where a table is in
-        the flash image `image` reads or on the device. Raises if there is none."""
-        if self.explicit_partition_table_offset is not None:
-            return self.explicit_partition_table_offset
-        found = self.found_table_offset(image)
-        if found is None:
-            where = "the image" if image is not None else "the device"
-            raise RuntimeError(f"No partition table in the first 128 KiB of {where}")
-        return found
+    def table_offset(self, image: Optional[Callable[[int, int], bytes]] = None,
+                     image_size: Optional[int] = None, *, writing: bool = False, force: bool = False) -> int:
+        """Where the partition table goes: :meth:`resolve_table_offset` of
+        :meth:`recorded_table_offset`. `writing` and `force` are as :func:`check_table_offset`'s."""
+        return self.resolve_table_offset(self.recorded_table_offset(image, image_size), image,
+                                         writing=writing, force=force)
 
-    def _load_partition_table(self, image_file: Optional[str]) -> tuple[PartitionTable, int]:
+    def read_table_offset(self, image: Optional[Callable[[int, int], bytes]] = None,
+                          image_size: Optional[int] = None) -> int:
+        """Where to read the partition table, as :meth:`table_offset`, but raising if there is none."""
+        return self.resolve_table_offset(self.recorded_table_offset(image, image_size), image, required=True)
+
+    def _load_partition_table(self, image_file: Optional[str], *, writing: bool = False,
+                              force: bool = False) -> tuple[PartitionTable, int]:
         """The table, and the offset it was read from (or placed at, from a CSV). Loads from the
         most specific source available: image file > --partition-table-file > the connected
-        device."""
+        device. `writing` and `force` are as :func:`check_table_offset`'s."""
         if image_file is not None:
             size = os.path.getsize(image_file)
             with open(image_file, 'rb') as f:
                 read = image_reader(f, size)
-                offset = self.read_table_offset(read)
+                recorded = self.recorded_table_offset(read, size)
+                offset = self.resolve_table_offset(recorded, read, writing=writing, force=force, required=True)
                 check_image_file(image_file, offset)
                 binary = read(offset, self.partition_table_size)
             source = f"the image at offset {offset:#x}"
         elif self.partition_table_file:
-            offset = self.table_offset()
+            recorded = self.recorded_table_offset()
+            offset = self.resolve_table_offset(recorded, writing=writing, force=force)
             partition_table = load_partition_table_file(
                 self.partition_table_file,
                 partition_table_offset=offset,
                 primary_bootloader_offset=self.primary_bootloader_offset,
                 recovery_bootloader_offset=self.recovery_bootloader_offset,
             )
+            check_table_row(partition_table, recorded, writing=writing, force=force)
             return require_partitions(partition_table, f"file '{self.partition_table_file}'"), offset
         else:
             assert self.esp is not None  # connected, as no file names the table
-            offset = self.read_table_offset()
+            recorded = self.recorded_table_offset()
+            offset = self.resolve_table_offset(recorded, writing=writing, force=force, required=True)
             binary = self.esp.read_flash(offset=offset, length=self.partition_table_size)
             source = f"the device at offset {offset:#x}"
         if is_erased(binary):
@@ -209,11 +266,14 @@ class State:
             partition_table = PartitionTable.from_binary(binary)
         except RuntimeError as e:
             raise RuntimeError(f"Partition table in {source} could not be loaded") from e
+        check_table_row(partition_table, recorded, writing=writing, force=force)
         return require_partitions(partition_table, source), offset
 
-    def setup(self, *, needs_device: bool = True, image_file: Optional[str] = None) -> 'Loaded':
+    def setup(self, *, needs_device: bool = True, image_file: Optional[str] = None, writing: bool = False,
+              force: bool = False) -> 'Loaded':
         """Connect if required, load and print the partition table (unless `quiet`), and build
-        the virtual partition-table/bootloader entries the command handlers expect.
+        the virtual partition-table/bootloader entries the command handlers expect. `writing`
+        and `force` are as :func:`check_table_offset`'s, for a command that writes the table.
 
         Returns a ``Loaded`` whose ``esp`` is ``None`` for commands that ran entirely from a file.
         """
@@ -222,7 +282,7 @@ class State:
             self.connect()
         esp = self.esp
 
-        partition_table, offset = self._load_partition_table(image_file)
+        partition_table, offset = self._load_partition_table(image_file, writing=writing, force=force)
         if not self.quiet:
             self._print_partition_table(partition_table)
 
@@ -309,12 +369,10 @@ class State:
         if self.partition_table_file:
             return self._load_partition_table(None)[0]
         esp = self.connect()
-        offset = self.explicit_partition_table_offset
-        if offset is None:
-            offset = self.found_table_offset()
-        if offset is None:
+        if self.explicit_partition_table_offset is None and self.recorded_table_offset() is None \
+                and self.found_table_offset() is None:
             return None
-        binary = esp.read_flash(offset=offset, length=self.partition_table_size)
+        binary = esp.read_flash(offset=self.table_offset(), length=self.partition_table_size)
         try:
             table = PartitionTable.from_binary(binary)
         except (RuntimeError, ValueError):  # blank or corrupt
