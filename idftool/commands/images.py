@@ -159,7 +159,7 @@ def write_image(state: State, image_file: str, erase: bool = True, **options: An
             "chip that was just wiped. Pass --no-erase (erase=False) to write only the "
             "regions that differ.")
 
-    loaded = state.setup(image_file=image_file)
+    loaded = state.setup(image_file=image_file, writing=True, force=bool(options.get('force')))
     esp = loaded.esp
     bootloader_entry = loaded.bootloader_entry
     # setup() connects, and the connection gives the bootloader offset.
@@ -220,7 +220,7 @@ def print_image(state: State, image_file: str) -> None:
     image_size = os.path.getsize(image_file)
     with open(image_file, 'rb') as f:
         read = image_reader(f, image_size)
-        table_offset = state.read_table_offset(read)
+        table_offset = state.read_table_offset(read, image_size)
         check_image_file(image_file, table_offset)
         partition_table_binary = read(table_offset, state.partition_table_size)
         if is_erased(partition_table_binary):

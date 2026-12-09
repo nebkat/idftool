@@ -16,8 +16,9 @@ from esp_idf_defs import ImageMetadata
 from esp_idf_defs.partitions import BOOTLOADER_TYPE, PARTITION_TABLE_SIZE, PartitionDefinition, \
     PartitionTable
 
-from idftool.apps import check_partition_image, forget_device_partition_table_offset, is_primary_table_at, \
-    parse_bootloader, print_app_info, print_bootloader, print_partition_table_and_apps, validate_app_binary
+from idftool.apps import bootloader_offset_of, check_partition_image, \
+    forget_device_partition_table_offset, is_primary_table_at, parse_bootloader, partition_table_offset_recorded_by, print_app_info, print_bootloader, print_partition_table_and_apps, \
+    validate_app_binary
 from idftool.bundle import BUILD_KINDS, MANIFEST, ROLE_PREFIX, ROLES, Bundle, BundleCheck, BundleError, \
     Manifest, bundle_from_build, check_bundle, factory_target, is_ota_app, normalise_chip, nvs_target, read_bundle
 from idftool.cli import cli, pass_state
@@ -25,7 +26,7 @@ from idftool.display import say
 from idftool.flash import flash_options, option_group, write_flash, write_flash_options
 from idftool.params import HMAC_KEY, INPUT_FILE, fetch_pairs
 from idftool.partitions import get_partition
-from idftool.state import State
+from idftool.state import State, check_table_offset, check_table_row
 
 if TYPE_CHECKING:
     from idftool.nvs.crypto import NvsKeys
@@ -183,25 +184,39 @@ def cmd_dump_bundle(state: State, output_file: Optional[str]) -> None:
 
 
 
-def _read_bundle(state: State, input_file: str) -> tuple[Bundle, int]:
+def _read_bundle(state: State, input_file: str, *, writing: bool = False,
+                 force: bool = False) -> tuple[Bundle, int]:
     """The bundle, and where its table goes: ``--partition-table-offset``, else its manifest's
-    ``partition_table_offset`` when it carries a table, else where the device's table is (see
-    :meth:`State.table_offset`)."""
+    ``partition_table_offset`` when it carries a table, else where the bootloader that boots it records it,
+    its own bootloader.bin if it has one, else the device's, else where the device's table is (see
+    :meth:`State.resolve_table_offset`). `writing` and `force` are as :func:`check_table_offset`'s."""
     def read(table_offset: int) -> Bundle:
         return read_bundle(input_file, table_offset, state.primary_bootloader_offset,
                            state.recovery_bootloader_offset)
 
-    device_table_offset = state.table_offset()
-    bundle = read(device_table_offset)
+    provisional = state.resolve_table_offset(None)
+    bundle = read(provisional)
+    bootloader_offset = bootloader_offset_of(bundle.bootloader) if bundle.bootloader is not None else None
+    if bundle.bootloader is not None and bootloader_offset is not None:
+        recorded = partition_table_offset_recorded_by(bundle.bootloader, bootloader_offset)
+    else:
+        recorded = state.recorded_table_offset()
     declared = bundle.manifest.table_offset if bundle.manifest and bundle.table is not None else None
-    if declared is None or state.explicit_partition_table_offset is not None:
-        return bundle, device_table_offset
-    return read(declared), declared
+    if declared is not None and state.explicit_partition_table_offset is None:
+        check_table_offset(declared, recorded, "The bundle's manifest", writing=writing, force=force)
+        table_offset = declared
+    else:
+        table_offset = state.resolve_table_offset(recorded, writing=writing, force=force)
+    if table_offset != provisional:
+        bundle = read(table_offset)
+    if bundle.table is not None:
+        check_table_row(bundle.table, recorded, writing=writing, force=force)
+    return bundle, table_offset
 
 
 def erase_stale_table(esp: ESPLoader, offset: int) -> None:
     """Erase the table a move left at `offset`, unless something written since (the bootloader) has
-    taken its sector. Left there, it would be found first."""
+    taken its sector. Left there, it would be found first where no bootloader records the offset."""
     if not is_primary_table_at(esp.read_flash(offset, PARTITION_TABLE_SIZE), offset):
         return
     say(f"Erasing the old partition table at {offset:#x}")
@@ -253,7 +268,7 @@ def write_bundle(state: State, input_file: str, hmac_key: Optional["NvsKeys"] = 
     from idftool.commands.nvs import check_nvs_key, edit_nvs_partition, manifest_edits
 
     esp = state.connect()
-    bundle, table_offset = _read_bundle(state, input_file)
+    bundle, table_offset = _read_bundle(state, input_file, writing=True, force=bool(options.get('force')))
     manifest = bundle.manifest
     # read_bundle sets them together with `role`.
     role_file, role_app = cast(str, bundle.role_file), cast(bytes, bundle.role_app)

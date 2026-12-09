@@ -68,10 +68,12 @@ happens when it differs:
 for only the partitions the bundle writes, erases, edits or boots. With `used`,
 a device that differs elsewhere keeps its own table.
 
-`partition_table_offset` (`"0x10000"`, or a number) says where the bundle's table goes;
-without it, where the device's table is. A table that moves is written even
-where its layout matches, and the old one is erased; `require` refuses the
-move.
+`partition_table_offset` (`"0x10000"`, or a number) says where the bundle's table goes.
+Without it, the table goes where the bundle's `bootloader.bin` records it
+([esp-idf#19102](https://github.com/espressif/esp-idf/pull/19102)), else where
+the device's table is. A table that moves is written even where its layout
+matches, and the old one is erased; `require` refuses the move, and a bundle
+whose bootloader moves the table without carrying one is refused.
 
 ## `create-bundle`
 

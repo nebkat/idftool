@@ -107,7 +107,8 @@ def test_write_image_allows_skip_flashed_without_the_erase():
 
 
 class _FakeEsp:
-    """ESPLoader stand-in that serves the partition table, over flash erased everywhere else."""
+    """ESPLoader stand-in that serves the partition table, over flash erased everywhere else
+    (so there is no bootloader to record where the table is)."""
     FLASH_SECTOR_SIZE = 0x1000
     BOOTLOADER_FLASH_OFFSET = 0x0
     CHIP_NAME = "ESP32-S3"
@@ -134,6 +135,8 @@ def test_options_reach_esptool(monkeypatch, tmp_path):
                                primary_bootloader_offset=None, recovery_bootloader_offset=None)
     state.esp = _FakeEsp(0x8000, table.to_binary())
     monkeypatch.setattr(state_module, "detect_flash_size", lambda esp: "16MB")
+    import idftool.apps as apps_module
+    monkeypatch.setattr(apps_module, "detect_flash_size", lambda esp: "16MB")
 
     written = {}
     monkeypatch.setattr(nvs_command, "write_flash",
