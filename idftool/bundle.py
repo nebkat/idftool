@@ -13,8 +13,9 @@ File                                      Operation
 
 Only top-level entries count; files the manifest's ops use go in a subdirectory.
 
-The manifest's ``partition_table_offset`` says where the bundle's table goes (``"0x10000"``, or a
-number). Without it, the table goes where the device's table is.
+The manifest's ``partition_table_offset`` says where the bundle's table goes, for a bootloader that doesn't
+record it (``"0x10000"``, or a number). Without it, the table goes where the bundle's bootloader
+records it, else where the device's table is.
 """
 import json
 import os.path
@@ -174,7 +175,7 @@ class Manifest:
     table: str = 'update'
     table_match: str = 'exact'
     ops: list[Op] = field(default_factory=list)
-    #: Where the bundle's table goes, or None for where the device's is (see the module).
+    #: Where the bundle's table goes, or None to leave it to the bootloader (see the module).
     table_offset: Optional[int] = None
 
     @classmethod
@@ -546,7 +547,7 @@ def check_bundle(bundle: Bundle, device_table: Optional[PartitionTable],
     """Check `bundle` against the device's table. Names resolve against the bundle's table if
     it carries one, else the device's; `virtual_names` (the bootloader, the table) always do.
     `table_move` is where the device's table is and where the bundle's goes, when they differ:
-    the table is then written even where it matches."""
+    the table is then written even where it matches, and a bundle without one is refused."""
     table = bundle.table
     current = table if table is not None else device_table
     used: set[str] = set()
@@ -598,6 +599,10 @@ def check_bundle(bundle: Bundle, device_table: Optional[PartitionTable],
 
     if current is not None:
         problems += role_conflicts(bundle, current)
+    if table_move is not None and table is None and device_table is not None:
+        old, new = table_move
+        problems.append(f"This bundle's bootloader reads the partition table at {new:#x}, but this device's is "
+                        f"at {old:#x}, and the bundle carries no table to put there")
 
     return BundleCheck(
         device_table, table,

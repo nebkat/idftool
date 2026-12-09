@@ -90,8 +90,9 @@ click.rich_click.COMMAND_GROUPS = {
               help='Path to a partition table CSV or binary file to use instead of reading from the device')
 @click.option('--partition-table-offset', type=BASED_INT, default=None,
               help='Partition table offset (where to read the table from flash, or place it when loading from CSV). '
-                   'Default: where a table is found in the first 128 KiB of flash. A table placed on a chip '
-                   f'without one, or laid out with no device, goes at {PARTITION_TABLE_OFFSET:#x}')
+                   'Default: where the bootloader records it (esp-idf#19102), else where a table is found in '
+                   'the first 128 KiB of flash. A table placed on a chip without one, or laid out with no device, '
+                   f'goes at {PARTITION_TABLE_OFFSET:#x}. Writing a table elsewhere than the bootloader records needs --force')
 @click.option('--partition-table-size', type=BASED_INT, default=PARTITION_TABLE_SIZE, show_default=True,
               help='Partition table size')
 @click.option('--primary-bootloader-offset', type=BOOTLOADER_OFFSET, default=None,
