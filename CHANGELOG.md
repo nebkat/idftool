@@ -23,6 +23,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
   it isn't found first; `table: require` refuses the move.
 
 ### Changed
+- A bundle manifest's `tableMatch` is `partition_table_match`. `tableMatch` is
+  no longer read.
 - Erased flash where the partition table should be is reported as "No partition
   table in … at offset 0x…: the flash there is erased", not as an empty table.
 - `State.partition_table_offset` is the offset in use, found as above unless

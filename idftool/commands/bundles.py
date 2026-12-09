@@ -418,7 +418,7 @@ def print_bundle(state: State, bundle_file: str) -> None:
         if manifest.chip:
             print(f"Chip: {manifest.chip}")
     if bundle.table is not None:
-        policy = f" (table: {manifest.table}, tableMatch: {manifest.table_match})" if manifest else ""
+        policy = f" (table: {manifest.table}, partition_table_match: {manifest.table_match})" if manifest else ""
         print(f"Partition table: {bundle.table_file} at {table_offset:#x}{policy}")
     else:
         print("Partition table: none, uses the device's")
