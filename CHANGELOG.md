@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- The partition table is the first one in the first 128 KiB of flash, so a
+  device or flash image built with a moved table
+  (`CONFIG_PARTITION_TABLE_OFFSET`) is read without `--partition-table-offset`.
+  A copy of a table kept inside its own layout isn't taken for it, and with no
+  table found idftool says so rather than reporting 0x8000 erased. A table
+  placed on a chip without one, or laid out with no device, goes at 0x8000.
+- `idftool.partition_table_offset(esp)` says where the partition table is on
+  the chip an `ESPLoader` is connected to, by the same rule, for a tool that
+  drives its own connection.
+- A bundle's manifest says where its table goes with `partition_table_offset`.
+  `create-bundle --from-build` writes the build's for a reflash bundle, and
+  `print-bundle` shows where the table goes. `write-bundle` writes a table that
+  moves even where its layout matches the device's, and erases the old one so
+  it isn't found first; `table: require` refuses the move.
+
+### Changed
+- Erased flash where the partition table should be is reported as "No partition
+  table in … at offset 0x…: the flash there is erased", not as an empty table.
+- `State.partition_table_offset` is the offset in use, found as above unless
+  set; `State.explicit_partition_table_offset` is `--partition-table-offset`,
+  or None. `Loaded.partition_table_offset` and `virtual_entries`'
+  `partition_table_offset` are new keyword arguments.
+
 ## [v1.9.1] — 2026-12-01
 
 ### Added
