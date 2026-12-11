@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [v1.10.0] — 2026-12-11
 
 ### Added
 - The partition table is the first one in the first 128 KiB of flash, so a
@@ -25,8 +25,8 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 - A bundle manifest's `tableMatch` is `partition_table_match`. `tableMatch` is
   no longer read.
-- Erased flash where the partition table should be is reported as "No partition
-  table in … at offset 0x…: the flash there is erased", not as an empty table.
+- Erased flash at `--partition-table-offset` is reported as "No partition table
+  in … at offset 0x…: the flash there is erased", not as an empty table.
 - `State.partition_table_offset` is the offset in use, found as above unless
   set; `State.explicit_partition_table_offset` is `--partition-table-offset`,
   or None. `Loaded.partition_table_offset` and `virtual_entries`'
@@ -574,6 +574,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 - Initial release.
 
+[v1.10.0]: https://github.com/nebkat/idftool/releases/tag/v1.10.0
 [v1.9.1]: https://github.com/nebkat/idftool/releases/tag/v1.9.1
 [v1.9.0]: https://github.com/nebkat/idftool/releases/tag/v1.9.0
 [v1.8.0]: https://github.com/nebkat/idftool/releases/tag/v1.8.0
