@@ -1817,7 +1817,7 @@
 </tr>
 <tr>
 <td><code>--partition-table-offset OFFSET</code></td>
-<td>Where the partition table lives in flash. Default <code>0x8000</code>.</td>
+<td>Where the partition table lives in flash. Default: where a table is found in the first 128 KiB of flash. A table placed on a chip without one, or laid out with no device, goes at <code>0x8000</code>.</td>
 </tr>
 <tr>
 <td><code>--partition-table-size SIZE</code></td>

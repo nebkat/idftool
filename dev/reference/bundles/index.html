@@ -2102,9 +2102,13 @@ happens when it differs:</p>
 <li><code>ask</code>: show the differences and ask. <code>-y</code> answers yes.</li>
 <li><code>require</code>: never write it, and refuse the device.</li>
 </ul>
-<p><code>tableMatch</code> says which differences count: <code>exact</code> (default) for any, or <code>used</code>
+<p><code>partition_table_match</code> says which differences count: <code>exact</code> (default) for any, or <code>used</code>
 for only the partitions the bundle writes, erases, edits or boots. With <code>used</code>,
 a device that differs elsewhere keeps its own table.</p>
+<p><code>partition_table_offset</code> (<code>"0x10000"</code>, or a number) says where the bundle's table goes;
+without it, where the device's table is. A table that moves is written even
+where its layout matches, and the old one is erased; <code>require</code> refuses the
+move.</p>
 <h2 id="create-bundle"><code>create-bundle</code><a class="headerlink" href="#create-bundle" title="Permanent link">&para;</a></h2>
 <p>Pack partition binaries into a bundle. <code>@factory</code> and <code>@ota</code> add a role file.
 <code>--flash-partition-table</code> includes the partition table CSV so
@@ -2134,7 +2138,8 @@ is used. <code>--kind</code> picks which bundle:</p>
 </ul>
 <p>The manifest is named after the project, its version and the kind, and
 described by what flashing it does, unless <code>--name</code> and <code>--description</code> say
-otherwise. It carries the build's chip.</p>
+otherwise. It carries the build's chip, and a reflash bundle the build's
+partition table offset as <code>partition_table_offset</code>.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>idftool<span class="w"> </span>create-bundle<span class="w"> </span>-o<span class="w"> </span>reflash.zip<span class="w"> </span>--from-build<span class="w"> </span>build
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>idftool<span class="w"> </span>create-bundle<span class="w"> </span>-o<span class="w"> </span>factory.zip<span class="w"> </span>--from-build<span class="w"> </span>build<span class="w"> </span>--kind<span class="w"> </span>factory<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>--name<span class="w"> </span><span class="s2">"Field fix"</span><span class="w"> </span>--description<span class="w"> </span><span class="s2">"Header angle fix for combine 3"</span>
@@ -2160,7 +2165,7 @@ its bootloader's chip, its partition table if it has one, and the app
 descriptions.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="gp">$ </span>idftool<span class="w"> </span>print-bundle<span class="w"> </span>-f<span class="w"> </span>release.zip
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="go">Bundle: release.zip (0x2828d bytes)</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="go">Partition table: partition_table.csv</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="go">Partition table: partition_table.csv at 0x8000</span>
 <a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="go">Steps:</span>
 <a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="go">  1. Write the partition table (partition_table.csv) if it differs</span>
 <a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="go">  2. Write ota_0.bin to partition 'ota_0'</span>
