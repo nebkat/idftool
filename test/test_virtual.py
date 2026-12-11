@@ -1404,6 +1404,42 @@ def test_an_image_is_read_where_its_table_is(run, tmp_path):
     assert "factory" in out and "phy_init" not in out
 
 
+def flash_reader(image):
+    import io
+    from idftool.partitions import image_reader
+    return image_reader(io.BytesIO(image), len(image))
+
+
+def test_the_firmware_in_a_flash_image_is_its_bootloader_and_each_app():
+    from idftool import firmware_in_flash
+
+    image = (CHIP / "flash-image.bin").read_bytes()
+    found = firmware_in_flash(flash_reader(image))
+    assert [(f.offset, f.partition and f.partition.name) for f in found] == \
+        [(0x0, None), (FACTORY[0], "factory")]  # the empty OTA slots hold no app
+    assert found[0].data == image[:0x8000]
+    assert found[1].data.startswith((CHIP / "app-v1.bin").read_bytes())
+    assert len(found[1].data) == FACTORY[1]
+
+
+def test_the_firmware_in_a_flash_image_is_found_by_where_its_table_is():
+    from idftool import firmware_in_flash
+
+    image = bytearray((CHIP / "flash-image.bin").read_bytes())
+    image[0x8000:0x9000] = b"\xff" * 0x1000
+    image[0x10000:0x11000] = table_binary(HIGH, 0x10000).ljust(0x1000, b"\xff")
+    found = firmware_in_flash(flash_reader(bytes(image)))
+    assert [f.offset for f in found] == [0x0, 0x20000]
+    assert len(found[0].data) == 0x10000
+
+
+def test_a_flash_image_with_no_table_holds_only_its_bootloader():
+    from idftool import firmware_in_flash
+
+    bootloader = (CHIP / "bootloader.bin").read_bytes()
+    assert [f.offset for f in firmware_in_flash(flash_reader(bootloader))] == [0x0]
+
+
 def test_a_caller_with_its_own_connection_finds_the_table_once(esp):
     """partition_table_offset is for a tool that drives its own ESPLoader, such as esp-dut."""
     from idftool import partition_table_offset

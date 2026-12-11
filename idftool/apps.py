@@ -207,6 +207,39 @@ def partition_table_offset(esp: ESPLoader) -> int:
     return found if found is not None else PARTITION_TABLE_OFFSET
 
 
+@dataclass
+class Firmware:
+    """A bootloader or app in flash: where it is, and its region's bytes from there (the
+    bootloader's up to the partition table, an app's partition), so whatever follows the image,
+    such as its signature, comes with it."""
+    offset: int
+    data: bytes
+    #: The app partition it is in, or None for the bootloader.
+    partition: Optional[PartitionDefinition] = None
+
+
+def firmware_in_flash(read: Callable[[int, int], bytes]) -> list[Firmware]:
+    """The bootloader and each app in the flash `read` reads: a device's, or a whole-flash image's
+    (:func:`idftool.partitions.image_reader`). The table is where :func:`find_partition_table`
+    finds it; with none, there are no apps. An app partition that holds no ESP image is left out."""
+    table_offset = find_partition_table(read)
+    end = table_offset if table_offset is not None else TABLE_SEARCH_END
+    bootloader = find_bootloader(read, end)
+    found = []
+    if bootloader is not None:
+        assert bootloader.offset is not None  # find_bootloader only returns one at its offset
+        found.append(Firmware(bootloader.offset, read(bootloader.offset, end - bootloader.offset)))
+    if table_offset is None:
+        return found
+    for partition in PartitionTable.from_binary(read(table_offset, PARTITION_TABLE_SIZE)):
+        if partition.type != APP_TYPE:
+            continue
+        data = read(partition.offset, partition.size)
+        if identify_image(data) is not None:
+            found.append(Firmware(partition.offset, data, partition))
+    return found
+
+
 def forget_device_partition_table_offset(esp: ESPLoader) -> None:
     """Have the next :func:`device_found_table_offset` look again."""
     _device_found_table_offsets.pop(esp, None)
