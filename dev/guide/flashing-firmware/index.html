@@ -2014,6 +2014,13 @@ change to a large app takes seconds.</p>
 <p>This prints the project name, version, IDF version, build time, and target chip.
 <code>idftool</code> refuses to flash a binary built for a different chip; <code>--force</code>
 overrides that.</p>
+<p>On a device with a Secure Boot v2 key digest burned, <code>idftool</code> also refuses a
+bootloader or app that no key it trusts signs: one whose digest is burned and
+not revoked. The device would not boot it. This covers every write that puts a
+bootloader or app on the device, a whole-flash image's included, and <code>--force</code>
+overrides it too. RSA and ECDSA signatures are checked; on the ESP32, whose
+eFuses record no key purposes, nothing is. In secure download mode the eFuses
+can't be read, so every bootloader and app is refused unless <code>--force</code>.</p>
 <h2 id="flash-more-than-the-app">Flash more than the app<a class="headerlink" href="#flash-more-than-the-app" title="Permanent link">&para;</a></h2>
 <p>To write other partitions alongside the app, name each one:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>idftool<span class="w"> </span>write<span class="w"> </span>ota_0<span class="w"> </span>build/my-app.bin<span class="w"> </span>storage<span class="w"> </span>build/storage.bin
