@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- On a device with a Secure Boot v2 key digest burned, a bootloader or app no
+  trusted key signs is refused by every write that puts one on it, a
+  whole-flash image's included, as is every one in secure download mode, where
+  the eFuses can't be read; `--force` writes it anyway.
+  `idftool.secure_boot.signers(image)` and `trusted_digests(esp)` give the keys
+  that sign an image and the digests a device trusts.
+
 ## [v1.10.0] — 2026-12-11
 
 ### Added
