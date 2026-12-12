@@ -44,6 +44,7 @@ class VirtualEsp:
     parse_flash_size_arg = ESP32S3ROM.parse_flash_size_arg
     FLASH_SECTOR_SIZE = 0x1000
     secure_download_mode = False
+    secure_boot_digests = frozenset()
 
     def __init__(self, image: bytes):
         self.flash = bytearray(image.ljust(FLASH_SIZE, b"\xff"))
@@ -99,9 +100,11 @@ def esp(monkeypatch):
     import idftool.commands.partition_io as partition_io
     import idftool.commands.table as table
     import idftool.flash as flash
+    import idftool.secure_boot as secure_boot
     import idftool.state as state
 
     device = VirtualEsp((CHIP / "flash-image.bin").read_bytes())
+    monkeypatch.setattr(secure_boot, "trusted_digests", lambda esp: esp.secure_boot_digests)
 
     def write_flash(esp, addr_data, **kwargs):
         if kwargs.get("erase_all"):
@@ -364,6 +367,61 @@ def test_set_boot_and_clear_boot(run, esp):
     assert "OTA slot 'ota_0'" in run("get-boot")
     run("clear-boot")
     assert esp.region(*OTADATA) == b"\xff" * OTADATA[1]
+
+
+# --- secure boot ----------------------------------------------------------------------------
+
+@pytest.fixture
+def secured(esp, tmp_path):
+    from test_secure_boot import digest, signing_key
+
+    key = signing_key(tmp_path)
+    esp.secure_boot_digests = frozenset({digest(key)})
+    return key
+
+
+def test_an_app_the_device_would_not_boot_is_refused(run, esp, secured):
+    out = run("write", "ota_0", CHIP / "app-v2.bin", ok=False)
+    assert "is not signed by a key this device's secure boot trusts" in out
+    assert "not signed by a key" in run("ota", CHIP / "app-v2.bin", ok=False)
+    bundle("b.zip", {"ota_0.bin": app(2)})
+    assert "ota_0.bin is not signed by a key" in run("write-bundle", "b.zip", ok=False)
+    assert not esp.writes
+
+
+def test_an_app_signed_by_a_trusted_key_is_written(run, esp, tmp_path, secured):
+    from test_secure_boot import sign
+
+    (tmp_path / "signed.bin").write_bytes(sign(tmp_path, CHIP / "app-v2.bin", secured))
+    run("write", "ota_0", "signed.bin")
+    assert esp.region(OTA_0[0], 2) == app(2)[:2]
+
+
+def test_an_app_signed_by_another_key_is_refused(run, esp, tmp_path, secured):
+    from test_secure_boot import sign, signing_key
+
+    other = signing_key(tmp_path, "ecdsa256")
+    (tmp_path / "signed.bin").write_bytes(sign(tmp_path, CHIP / "app-v2.bin", other))
+    assert "not signed by a key" in run("write", "ota_0", "signed.bin", ok=False)
+
+
+def test_force_writes_an_app_the_device_would_not_boot(run, esp, secured):
+    out = run("write", "ota_0", CHIP / "app-v2.bin", "--force")
+    assert "Warning:" in out and "not signed by a key" in out
+    assert esp.region(OTA_0[0], len(app(2))) == app(2)
+
+
+def test_firmware_is_refused_in_secure_download_mode(run, esp):
+    esp.secure_download_mode = True
+    out = run("write", "ota_0", CHIP / "app-v2.bin", ok=False)
+    assert "secure download mode keeps its eFuses from being read" in out
+    assert not esp.writes
+
+
+def test_an_image_the_device_would_not_boot_is_refused(run, esp, secured):
+    out = run("write-image", CHIP / "flash-image.bin", ok=False)
+    assert "The image's bootloader is not signed by a key" in out
+    assert not esp.writes
 
 
 # --- images and bundles ---------------------------------------------------------------------
