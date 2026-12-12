@@ -17,8 +17,9 @@ idftool read 'storage[-0x1000:]' tail.bin
 Write files to partitions. Arguments come in `PARTITION FILE` pairs; repeat
 them to flash several partitions in one go. Each file is checked to fit its
 partition before anything is written. A file for an app partition or the
-bootloader must be an app or a bootloader built for this chip; `--force` writes
-it anyway.
+bootloader must be an app or a bootloader built for this chip, and signed by a
+key the device's secure boot trusts if it has one burned; `--force` writes it
+anyway.
 
 ```bash
 idftool write ota_0 build/app.bin storage build/spiffs.bin

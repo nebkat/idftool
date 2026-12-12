@@ -82,6 +82,14 @@ This prints the project name, version, IDF version, build time, and target chip.
 `idftool` refuses to flash a binary built for a different chip; `--force`
 overrides that.
 
+On a device with a Secure Boot v2 key digest burned, `idftool` also refuses a
+bootloader or app that no key it trusts signs: one whose digest is burned and
+not revoked. The device would not boot it. This covers every write that puts a
+bootloader or app on the device, a whole-flash image's included, and `--force`
+overrides it too. RSA and ECDSA signatures are checked; on the ESP32, whose
+eFuses record no key purposes, nothing is. In secure download mode the eFuses
+can't be read, so every bootloader and app is refused unless `--force`.
+
 ## Flash more than the app
 
 To write other partitions alongside the app, name each one:

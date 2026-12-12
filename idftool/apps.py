@@ -13,6 +13,7 @@ from esp_idf_defs.partitions import PartitionTable, PartitionDefinition, APP_TYP
     PARTITION_TABLE_OFFSET, PARTITION_TABLE_SIZE, PARTITION_TABLE_TYPE, SUBTYPES
 
 from idftool.display import print_partition_table
+from idftool.secure_boot import check_signed
 
 #: Image chip ID → the flash offset that chip's ROM boots from.
 BOOTLOADER_OFFSETS: dict[int, int] = {chip.IMAGE_CHIP_ID: chip.BOOTLOADER_FLASH_OFFSET
@@ -85,6 +86,7 @@ def validate_app_binary(esp: ESPLoader, app_binary: bytes, name: str = "The imag
     except ValueError as e:
         raise RuntimeError(f"Invalid application binary: {e}")
     _check_chip(esp, image_metadata)
+    check_signed(esp, [(name, app_binary)])
     return app_binary, image_metadata
 
 
@@ -101,6 +103,7 @@ def validate_bootloader_binary(esp: ESPLoader, bootloader_binary: bytes, name: s
     if info.kind == 'app':
         raise RuntimeError(f"{name} is an app, not a bootloader")
     _check_chip(esp, info.metadata)
+    check_signed(esp, [(name, bootloader_binary)])
     return info.metadata
 
 

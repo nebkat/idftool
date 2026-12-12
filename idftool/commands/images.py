@@ -5,18 +5,20 @@ from typing import Any, Iterable, Optional
 
 import rich_click as click
 
+from esptool import ESPLoader
 from esptool.cmds import read_flash, merge_bin
 
 from esp_idf_defs import ImageMetadata, ChipId
-from esp_idf_defs.partitions import PartitionDefinition, PartitionTable
+from esp_idf_defs.partitions import APP_TYPE, PartitionDefinition, PartitionTable
 
-from idftool.apps import find_bootloader, print_partition_table_and_apps
+from idftool.apps import find_bootloader, identify_image, print_partition_table_and_apps
 from idftool.cli import cli, pass_state
 from idftool.display import say
 from idftool.flash import flash_options, option_group, write_flash, write_flash_options
 from idftool.params import BASED_INT, INPUT_FILE, fetch_pairs
 from idftool.partitions import check_image_file, get_partition_address, image_reader, is_erased, \
     require_partitions
+from idftool.secure_boot import check_signed
 from idftool.state import State
 
 # The erase is the option that needs finding, so keep it out of the pass-through panel.
@@ -183,8 +185,15 @@ def write_image(state: State, image_file: str, erase: bool = True, **options: An
         )
 
     with open(image_file, 'rb') as image_f:
+        read = image_reader(image_f, os.path.getsize(image_file))
+        images = [("The image's bootloader", bootloader_binary)] + [
+            (f"The image's app in '{p.name}'", data)
+            for p in loaded.partition_table if p.type == APP_TYPE
+            for data in [read(p.offset, p.size)] if identify_image(data) is not None
+        ]
         image_f.seek(esp.BOOTLOADER_FLASH_OFFSET)
         image_data = image_f.read()
+    _check_signed(esp, images, options.get('force', False))
 
     say(f"Writing image '{image_file}'...")
     write_flash(
@@ -196,6 +205,16 @@ def write_image(state: State, image_file: str, erase: bool = True, **options: An
         flash_size='detect',
         **write_flash_options(options, erase_all=erase),
     )
+
+
+def _check_signed(esp: ESPLoader, images: list[tuple[str, bytes]], force: bool) -> None:
+    """:func:`check_signed`, or with `force` a warning."""
+    try:
+        check_signed(esp, images)
+    except RuntimeError as e:
+        if not force:
+            raise RuntimeError(f"{e}. Pass --force to write it anyway.") from None
+        print(f"Warning: {e} (writing it anyway, --force)")
 
 
 @cli.command('write-image', aliases=['reflash'],
