@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -2105,10 +2105,12 @@ happens when it differs:</p>
 <p><code>partition_table_match</code> says which differences count: <code>exact</code> (default) for any, or <code>used</code>
 for only the partitions the bundle writes, erases, edits or boots. With <code>used</code>,
 a device that differs elsewhere keeps its own table.</p>
-<p><code>partition_table_offset</code> (<code>"0x10000"</code>, or a number) says where the bundle's table goes;
-without it, where the device's table is. A table that moves is written even
-where its layout matches, and the old one is erased; <code>require</code> refuses the
-move.</p>
+<p><code>partition_table_offset</code> (<code>"0x10000"</code>, or a number) says where the bundle's table goes.
+Without it, the table goes where the bundle's <code>bootloader.bin</code> records it
+(<a href="https://github.com/espressif/esp-idf/pull/19102">esp-idf#19102</a>), else where
+the device's table is. A table that moves is written even where its layout
+matches, and the old one is erased; <code>require</code> refuses the move, and a bundle
+whose bootloader moves the table without carrying one is refused.</p>
 <h2 id="create-bundle"><code>create-bundle</code><a class="headerlink" href="#create-bundle" title="Permanent link">&para;</a></h2>
 <p>Pack partition binaries into a bundle. <code>@factory</code> and <code>@ota</code> add a role file.
 <code>--flash-partition-table</code> includes the partition table CSV so
