@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [v1.12.0] — 2026-12-18
+
+### Added
+- The partition table is read where the bootloader records it: the
+  `partition_table_offset` field ESP-IDF adds to `esp_bootloader_desc_t`
+  ([esp-idf#19102](https://github.com/espressif/esp-idf/pull/19102)). Device
+  commands take it from the device's bootloader, `print-image` and
+  `write-image` from the image's, and `write-bundle` from the bundle's
+  `bootloader.bin` when it carries one. Bootloaders without the field leave it
+  0, and the table is then found as before. A table placed somewhere else than
+  the bootloader records, by `--partition-table-offset`, the bundle's
+  `partition_table_offset` or the table's own `partition_table` row, is refused
+  by `write-table`, `write-image` and `write-bundle` unless `--force`, and read
+  from there with a warning by everything else.
+
+### Changed
+- `setup`'s `writing` and `force` are new keyword arguments.
+
+### Fixed
+- `write-bundle` writes the table where the bundle's `bootloader.bin` moves it
+  even where its layout matches the device's, so a device isn't left with no
+  table where its new bootloader looks, and refuses a bundle whose bootloader
+  moves the table without carrying one
+  ([#25](https://github.com/nebkat/idftool/issues/25)).
+
 ## [v1.11.0] — 2026-12-12
 
 ### Added
@@ -584,6 +609,7 @@ this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 - Initial release.
 
+[v1.12.0]: https://github.com/nebkat/idftool/releases/tag/v1.12.0
 [v1.11.0]: https://github.com/nebkat/idftool/releases/tag/v1.11.0
 [v1.10.0]: https://github.com/nebkat/idftool/releases/tag/v1.10.0
 [v1.9.1]: https://github.com/nebkat/idftool/releases/tag/v1.9.1
